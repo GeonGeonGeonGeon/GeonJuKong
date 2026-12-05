@@ -13,7 +13,7 @@ import { lockPage, unlockPage, installDialogDismissal, focusReplyInput } from '.
 import { installGalleryDrag } from './gallery.js';
 import { installCalendarSwipe } from './calendar-swipe.js';
 import { createDriveVideoPlayer } from './drive-video.js';
-import { bindEventPlacePicker, eventPlaceDetails, eventPlacePicker, eventPlaceSummary } from './event-place.js';
+import { bindEventPlaceField, eventPlaceField, eventPlaceSummary } from './event-place.js';
 installGalleryDrag();
 installCalendarSwipe(offset => {
   if (!startupPending && state.view === 'calendar' && !state.busy && !$('#editor').open) {
@@ -621,17 +621,27 @@ function openEditor(kind, row) {
   if (kind === 'comment') state.postScroll = $('#editor').scrollTop || 0;
   const autosave = Boolean(row && ['post', 'event'].includes(kind));
   const diary = kind === 'post' && state.view === 'memories';
-  const data = row?.data || {}; const title = {event:'우리의 약속',post:diary ? (row ? '일기 수정' : '일기 쓰기') : '추억 남기기',comment:'댓글 수정'}[kind];
+  const data = row?.data || {}; const title = {event:'약속 수정',post:diary ? (row ? '일기 수정' : '일기 쓰기') : '추억 남기기',comment:'댓글 수정'}[kind];
   const event = kind === 'event';
-  const recentPlaces = event ? [...new Set(sortRecords([...events(), ...state.upcomingEvents]).map(item => item.data.location)
-    .filter(place => place !== data.location && eventPlaceDetails(place).href))].slice(0, 4) : [];
+  const dateField = kind === 'comment' ? `<input type="hidden" name="postId" value="${e(data.postId)}">` : `<label>날짜<input type="date" name="date" value="${e(data.date || (state.view === 'calendar' ? state.day : today))}" required></label>`;
+  const titleField = event || kind === 'post' ? `<label>${diary ? '일기 제목' : '제목'}<input name="title" value="${e(data.title || '')}" maxlength="120" placeholder="${event ? '약속 이름' : diary ? '어떤 하루였나요?' : '어떤 순간인가요?'}" required></label>` : '';
+  const eventFields = event ? `${eventTargetPicker(data)}${eventPlaceField(data.location, icon('pin'))}` : '';
+  const formError = '<p id="form-error" class="form-error" role="alert"></p>';
+  if (event && !row) {
+    dialog('우리의 약속', `<form id="record-form" class="event-create-form" data-kind="event" data-id="">
+      ${dateField}${titleField}${eventFields}${formError}
+      <div class="modal-actions"><button type="button" class="secondary" data-action="close">취소</button><button type="submit" class="primary">약속 추가</button></div>
+    </form>`);
+    bindEventPlaceField($('#record-form'), scheduleRecordSave);
+    return;
+  }
   const end = data.end?.dateTime ? new Date(data.end.dateTime) : null;
   const endDate = data.end?.date ? new Date(`${data.end.date}T12:00:00`) : null;
   if (endDate) endDate.setDate(endDate.getDate() - 1);
-  const eventTiming = event && row ? `<div class="form-row"><label>시작 시간 <span class="optional">비우면 하루 종일</span><input name="time" type="time" value="${e(data.time || '')}"></label><label>종료 날짜<input name="endDate" type="date" value="${e(end ? dateKey(end) : endDate ? dateKey(endDate) : data.endDate || data.date)}"></label><label>종료 시간<input name="endTime" type="time" value="${e(end ? `${String(end.getHours()).padStart(2,'0')}:${String(end.getMinutes()).padStart(2,'0')}` : data.endTime || '')}"></label></div>` : '';
-  dialog(title, `${kind === 'post' ? postDraftPanel() : ''}<form id="record-form"${event && !row ? ' class="event-create-form"' : ''} data-kind="${kind}" data-id="${row?.id || ''}" data-version="${e(row?.updated_at || row?.created_at || '')}">${kind !== 'comment' ? `<label>날짜<input type="date" name="date" value="${e(data.date || (state.view === 'calendar' ? state.day : today))}" required></label>` : `<input type="hidden" name="postId" value="${e(data.postId)}">`}${['event','post'].includes(kind) ? `<label>${diary ? '일기 제목' : '제목'}<input name="title" value="${e(data.title || '')}" maxlength="120" placeholder="${event ? '약속 이름' : diary ? '어떤 하루였나요?' : '어떤 순간인가요?'}" required></label>` : ''}${event ? `${eventTargetPicker(data)}${eventPlacePicker(data.location, recentPlaces, icon('pin'))}${eventTiming}` : ''}${!event || row ? `<label>${kind === 'event' ? '메모' : diary ? '일기 내용' : '이야기'}<textarea name="text" rows="${kind === 'event' ? 3 : 6}" maxlength="10000" placeholder="${diary ? '오늘의 일기를 남겨 보세요…' : '오늘을 기억할 작은 이야기…'}" ${kind === 'comment' ? 'required' : ''}>${e(data.text || '')}</textarea></label>` : ''}${kind === 'post' ? `<label class="file-input">${icon('photo')}사진·동영상 원본 추가<input type="file" name="files" accept="image/jpeg,image/png,image/webp,image/gif,image/heic,image/heif,image/avif,video/mp4,video/quicktime,video/webm,video/3gpp" multiple></label><div id="media-draft"></div><p id="file-summary" class="setting-hint">${data.files?.length ? `기존 파일 ${data.files.length}개 · 아래에서 순서와 첨부를 변경할 수 있어요. ` : ''}${state.mode === 'demo' ? '원본은 이 브라우저에 저장돼요. 브라우저 데이터를 지우면 삭제돼요.' : '원본을 공유 Drive 폴더에 보관해요. 전송 중 이 화면을 열어 두세요.'}</p>` : ''}${autosave ? '<p id="record-save-status" class="setting-hint" role="status" aria-live="polite">수정하면 자동으로 저장돼요.</p><button type="button" class="secondary" data-action="retry-record-save" hidden>다시 시도</button>' : ''}<p id="form-error" class="form-error" role="alert"></p><div class="modal-actions">${kind === 'event' && row ? `<button class="text-button danger" type="button" data-action="delete-event" data-id="${row.id}">일정 삭제</button>` : ''}<button type="button" class="secondary" data-action="close">${autosave ? '닫기' : '취소'}</button>${autosave ? '' : `<button type="submit" class="primary">${event ? '약속 추가' : diary ? '일기 저장' : row ? '수정 저장' : '기록하기'}</button>`}</div></form>`);
+  const eventTiming = event ? `<div class="form-row"><label>시작 시간 <span class="optional">비우면 하루 종일</span><input name="time" type="time" value="${e(data.time || '')}"></label><label>종료 날짜<input name="endDate" type="date" value="${e(end ? dateKey(end) : endDate ? dateKey(endDate) : data.endDate || data.date)}"></label><label>종료 시간<input name="endTime" type="time" value="${e(end ? `${String(end.getHours()).padStart(2,'0')}:${String(end.getMinutes()).padStart(2,'0')}` : data.endTime || '')}"></label></div>` : '';
+  dialog(title, `${kind === 'post' ? postDraftPanel() : ''}<form id="record-form" data-kind="${kind}" data-id="${row?.id || ''}" data-version="${e(row?.updated_at || row?.created_at || '')}">${dateField}${titleField}${eventFields}${eventTiming}<label>${kind === 'event' ? '메모' : diary ? '일기 내용' : '이야기'}<textarea name="text" rows="${kind === 'event' ? 3 : 6}" maxlength="10000" placeholder="${diary ? '오늘의 일기를 남겨 보세요…' : '오늘을 기억할 작은 이야기…'}" ${kind === 'comment' ? 'required' : ''}>${e(data.text || '')}</textarea></label>${kind === 'post' ? `<label class="file-input">${icon('photo')}사진·동영상 원본 추가<input type="file" name="files" accept="image/jpeg,image/png,image/webp,image/gif,image/heic,image/heif,image/avif,video/mp4,video/quicktime,video/webm,video/3gpp" multiple></label><div id="media-draft"></div><p id="file-summary" class="setting-hint">${data.files?.length ? `기존 파일 ${data.files.length}개 · 아래에서 순서와 첨부를 변경할 수 있어요. ` : ''}${state.mode === 'demo' ? '원본은 이 브라우저에 저장돼요. 브라우저 데이터를 지우면 삭제돼요.' : '원본을 공유 Drive 폴더에 보관해요. 전송 중 이 화면을 열어 두세요.'}</p>` : ''}${autosave ? '<p id="record-save-status" class="setting-hint" role="status" aria-live="polite">수정하면 자동으로 저장돼요.</p><button type="button" class="secondary" data-action="retry-record-save" hidden>다시 시도</button>' : ''}${formError}<div class="modal-actions">${event ? `<button class="text-button danger" type="button" data-action="delete-event" data-id="${row.id}">일정 삭제</button>` : ''}<button type="button" class="secondary" data-action="close">${autosave ? '닫기' : '취소'}</button>${autosave ? '' : `<button type="submit" class="primary">${diary ? '일기 저장' : row ? '수정 저장' : '기록하기'}</button>`}</div></form>`);
   if (kind === 'post') { editorDraft = createMediaDraft(data.files || []); updateMediaDraft(); beginPostDraft(row); }
-  if (event) bindEventPlacePicker($('#record-form'), scheduleRecordSave);
+  if (event) bindEventPlaceField($('#record-form'), scheduleRecordSave);
   if (autosave) beginRecordAutosave(row);
 }
 function openPost(row, scroll = 0, commentsOnly = postCommentsOnly) {
@@ -812,7 +822,17 @@ document.addEventListener('click', async event => {
     if (action === 'close') { if (state.busy) throw new Error('저장이 끝날 때까지 기다려 주세요.'); if (await finishRecordEdit()) closeDialog(); }
     if (action === 'reload') location.reload();
     if (action === 'edit') { if (!row || !canEdit(row)) throw new Error('작성자만 수정할 수 있어요.'); openEditor(row.kind,row); }
-    if (action === 'day') { const repeat = state.day === button.dataset.date; state.day = button.dataset.date; render(); if (repeat) { const list = events().filter(r => eventOnDate(r,state.day) && !r.data.automatic); if (list.length === 1) openEditor('event',list[0]); else if (list.length > 1) dialog('수정할 일정 선택',eventRows(list)); else openEditor('event'); } }
+    if (action === 'day') {
+      const repeat = state.day === button.dataset.date;
+      state.day = button.dataset.date;
+      render();
+      if (repeat) {
+        const list = events().filter(row => eventOnDate(row, state.day) && !row.data.automatic);
+        if (list.length === 1) openEditor('event', list[0]);
+        else if (list.length > 1) dialog('수정할 일정 선택', eventRows(list));
+        else openEditor('event');
+      }
+    }
     if (action === 'month' || action === 'today') await changeCalendarMonth(action === 'today' ? new Date() : new Date(state.year, state.month + Number(button.dataset.offset), 1));
     if (action === 'calendar-open-picker') showCalendarYearPicker();
     if (action === 'calendar-year-page') showCalendarYearPicker(Number(button.dataset.year));
@@ -969,7 +989,7 @@ document.addEventListener('scroll', event => {
 }, true);
 $('#editor').addEventListener('cancel', event => { if(state.busy)event.preventDefault(); });
 document.addEventListener('change', async event => {
-  if (recordAutosave && event.target.form === recordAutosave.form && event.target.name !== 'files' && event.target.id !== 'event-place-query') scheduleRecordSave();
+  if (recordAutosave && event.target.form === recordAutosave.form && event.target.name !== 'files' && event.target.id !== 'event-place-input') scheduleRecordSave();
   if (event.target.id === 'home-photo-files' && !state.busy) {
     try { addHomePhotos(event.target.files); }
     catch (error) { report(error); }
@@ -985,7 +1005,7 @@ document.addEventListener('change', async event => {
 });
 document.addEventListener('input', event => {
   if (postDraftSession && event.target.form === postDraftSession.form && ['date', 'title', 'text'].includes(event.target.name)) capturePostDraft();
-  if (event.target.id !== 'event-place-query' && event.target.form === recordAutosave?.form) scheduleRecordSave();
+  if (event.target.id !== 'event-place-input' && event.target.form === recordAutosave?.form) scheduleRecordSave();
 });
 window.addEventListener('pagehide', () => { if (postDraftSession?.dirty) capturePostDraft(); });
 window.addEventListener('beforeunload', () => { if (postDraftSession?.dirty) capturePostDraft(); });
@@ -1032,7 +1052,16 @@ async function submitForm(event, autosave = false) {
         if (postDraftSession.waiting || postDraftSession.scope.user !== state.user || postDraftSession.scope.mode !== state.mode) throw new Error('초안을 이어 쓰거나 삭제한 뒤 저장해 주세요.');
         capturePostDraft(); if (!autosave) form.inert = true;
       }
-      const kind=form.dataset.kind; const data=Object.fromEntries(new FormData(form)); delete data.files; validateRecord(kind,data);
+      const kind = form.dataset.kind;
+      const data = Object.fromEntries(new FormData(form));
+      delete data.files;
+      if (kind === 'event' && !form.dataset.id) {
+        delete data.time;
+        delete data.endDate;
+        delete data.endTime;
+        delete data.text;
+      }
+      validateRecord(kind, data);
       let noticeQueueError = '';
       const old=state.records.find(r=>r.id===form.dataset.id); if(old) Object.assign(data,{...old.data,...data});
       if(kind === 'post') {

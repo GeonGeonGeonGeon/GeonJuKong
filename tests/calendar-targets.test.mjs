@@ -39,26 +39,34 @@ test('일정 대상은 프로필 이름으로 선택하고 저장·수정·계�
     assert.match(app.innerHTML, /event-tone-shared/);
     assert.match(app.innerHTML, /건우 일정/);
     assert.match(app.innerHTML, /주희 &lt;♡&gt; 일정/);
+    await click({ action: 'day', date: dateKey() });
+    await click({ action: 'day', date: dateKey() });
+    assert.match(editor.innerHTML, /<h2 id="dialog-title">약속 수정<\/h2>/);
+    assert.match(editor.innerHTML, /name="time" type="time" value="15:00"/);
+    await click({ action: 'close' });
     await click({ action: 'new', kind: 'event' });
     assert.match(editor.innerHTML, /class="event-create-form"[^>]*>[\s\S]*name="date"[\s\S]*name="title"[\s\S]*name="target"[\s\S]*class="event-place-card"[\s\S]*class="modal-actions"/);
     assert.match(editor.innerHTML, /name="target" value="shared" checked/);
     assert.match(editor.innerHTML, /name="target" value="member-1"/);
     assert.match(editor.innerHTML, /name="target" value="member-2"/);
     assert.match(editor.innerHTML, /name="location" value=""/);
-    assert.match(editor.innerHTML, /네이버지도에서 검색/);
+    assert.match(editor.innerHTML, /id="event-place-input" type="text" value=""/);
+    assert.match(editor.innerHTML, /href="https:\/\/map\.naver\.com\/p\/" target="_blank" rel="noopener noreferrer">네이버 지도 열기/);
     assert.doesNotMatch(editor.innerHTML, /카카오맵|Google 지도|<iframe/);
     assert.equal((editor.innerHTML.match(/class="form-error"/g) || []).length, 1);
-    assert.match(editor.innerHTML, /data-place-value="서울숲"/);
+    assert.doesNotMatch(editor.innerHTML, /event-place-panel|data-place-action/);
     assert.match(editor.innerHTML, /약속 추가/);
     assert.doesNotMatch(editor.innerHTML, /name="(?:time|endDate|endTime|text)"/);
     const place = '서울숲 & 카페';
-    await submit('member-2', '', { location: place });
+    await submit('member-2', '', { location: place, time: '09:00', endDate: dateKey(), endTime: '10:00', text: '이전 양식 값' });
     const saved = [...rows.values()].find(row => row.data.target === 'member-2');
     assert.ok(saved);
     assert.equal(saved.data.location, place);
-    assert.equal(saved.data.time, undefined);
+    assert.deepEqual(Object.keys(saved.data).sort(), ['date', 'location', 'target', 'title']);
     assert.match(app.innerHTML, /data-action="event-open-map"[^>]*href="https:\/\/map\.naver\.com\/p\/search\//);
     assert.match(app.innerHTML, /event-marker event-tone-female/);
+    await click({ action: 'day', date: dateKey() });
+    assert.match(editor.innerHTML, /<h2 id="dialog-title">수정할 일정 선택<\/h2>/);
     await click({ action: 'edit-event', id: saved.id });
     assert.match(editor.innerHTML, /name="target" value="member-2" checked/);
     assert.match(editor.innerHTML, /name="location" value="서울숲 &amp; 카페"/);
@@ -67,9 +75,9 @@ test('일정 대상은 프로필 이름으로 선택하고 저장·수정·계�
     assert.match(app.innerHTML, /class="event-place-info"><strong>숲길 카페<\/strong><span class="event-place-address">서울 성동구 예시로 12<\/span>/);
     assert.ok(app.innerHTML.includes(`href="${naverLink}"`));
     await click({ action: 'edit-event', id: saved.id });
-    assert.match(editor.innerHTML, /id="event-place-value">숲길 카페/);
+    assert.match(editor.innerHTML, /id="event-place-input" type="text" value="숲길 카페"/);
     assert.match(editor.innerHTML, /data-place-address>서울 성동구 예시로 12/);
-    assert.match(editor.innerHTML, /네이버지도 열기/);
+    assert.match(editor.innerHTML, /네이버 지도 열기/);
     let opened;
     globalThis.window.GEONJUKONG_NATIVE = { active: true };
     globalThis.location.assign = href => { opened = href; };
@@ -86,6 +94,7 @@ test('일정 대상은 프로필 이름으로 선택하고 저장·수정·계�
     await submit('shared', saved.id);
     assert.equal(rows.get(saved.id).data.target, 'shared');
     await click({ action: 'edit-event', id: 'legacy' });
+    assert.match(editor.innerHTML, /<h2 id="dialog-title">약속 수정<\/h2>/);
     assert.match(editor.innerHTML, /name="target" value="shared" checked/);
     assert.match(editor.innerHTML, /name="time" type="time" value="15:00"/);
     assert.match(editor.innerHTML, /기존 메모/);
@@ -137,67 +146,70 @@ test('네이버지도 공유 문구에서 이름과 주소를 보존하고 안�
   }
 });
 
-test('장소 카드에 네이버지도 이름과 주소를 표시하고 선택한 장소만 저장한다', async () => {
-  const { bindEventPlacePicker } = await import('../src/event-place.js');
+test('같은 장소 입력칸에서 이름과 붙여넣은 네이버 지도 공유 문구를 저장한다', async () => {
+  const { bindEventPlaceField } = await import('../src/event-place.js');
   const control = (children = {}) => ({
-    handlers: {}, hidden: false, value: '',
+    handlers: {}, hidden: false, value: '', validity: { valid: true },
     querySelector: selector => children[selector],
     addEventListener(type, handler) { this.handlers[type] = handler; },
-    setAttribute(name, value) { this[name] = value; },
-    toggleAttribute(name, value) { this[name] = value; },
-    focus() {}
+    setCustomValidity(message) { this.validity.valid = !message; },
+    reportValidity() { assert.equal(this.validity.valid, false); }
   });
-  const selected = control(), card = control(), toggle = control(), panel = control(), input = control();
-  const error = control(), name = control(), address = control(), open = control(), search = control();
+  const selected = control(), input = control(), address = control(), open = control();
   const field = control({
-    '[name="location"]': selected, '.event-place-card': card, '[data-place-action="toggle"]': toggle,
-    '#event-place-panel': panel, '#event-place-query': input, '#event-place-value': name,
-    '[data-place-address]': address, '[data-place-error]': error, '[data-place-action="clear"]': control(),
-    '[data-place-search]': search, '.event-place-open': open
+    '[name="location"]': selected, '#event-place-input': input,
+    '[data-place-address]': address, '.event-place-open': open
   });
   const form = control({ '.event-place-field': field });
-  panel.hidden = true;
-  let changes = 0;
-  bindEventPlacePicker(form, () => changes++);
-  const click = (placeAction, placeValue) => field.handlers.click({ target: { closest: () => ({ dataset: { placeAction, placeValue } }) } });
+  const changes = [];
+  bindEventPlaceField(form, () => changes.push(selected.value));
+  const paste = value => {
+    let prevented = false;
+    input.handlers.paste({ clipboardData: { getData: () => value }, preventDefault: () => { prevented = true; } });
+    return prevented;
+  };
 
-  click('toggle');
+  input.value = '서';
+  input.handlers.input({ isComposing: true });
+  assert.deepEqual(changes, []);
   input.value = '서울숲 & 카페';
-  input.handlers.input();
-  assert.equal(search.href, `https://map.naver.com/p/search/${encodeURIComponent(input.value)}`);
-  input.value = 'https://example.com/place';
-  input.handlers.input();
-  click('apply');
-  assert.equal(error.hidden, false);
-  assert.equal(panel.hidden, false);
-  assert.equal(changes, 0);
+  input.handlers.compositionend();
+  assert.equal(selected.value, input.value);
+  assert.equal(open.href, `https://map.naver.com/p/search/${encodeURIComponent(input.value)}`);
 
-  input.value = naverShare;
-  input.handlers.input();
-  assert.equal(search.href, naverLink);
-  assert.equal(changes, 0);
-  click('apply');
+  assert.equal(paste('https://example.com/place'), true);
+  assert.equal(input.validity.valid, false);
+  assert.equal(selected.value, '서울숲 & 카페');
+  assert.deepEqual(changes, ['서울숲 & 카페']);
+
+  assert.equal(paste(naverShare), true);
+  assert.equal(input.validity.valid, true);
   assert.equal(selected.value, naverShare);
-  assert.equal(name.textContent, '숲길 카페');
+  assert.equal(input.value, '숲길 카페');
   assert.equal(address.textContent, '서울 성동구 예시로 12');
   assert.equal(address.hidden, false);
   assert.equal(open.href, naverLink);
-  assert.equal(open.hidden, false);
-  assert.equal(panel.hidden, true);
-  assert.equal(changes, 1);
+  input.handlers.blur();
+  assert.equal(selected.value, naverShare);
+  assert.deepEqual(changes, ['서울숲 & 카페', naverShare]);
 
-  click('toggle');
-  click('clear');
+  assert.equal(paste(naverLink), true);
+  assert.equal(input.value, '네이버지도 장소');
+  assert.equal(selected.value, naverLink);
+  assert.equal(open.href, naverLink);
+  assert.equal(address.hidden, true);
+
+  assert.equal(paste('  서울숲  '), false);
+  input.value = '  서울숲  ';
+  input.handlers.input({});
+  input.handlers.blur();
+  assert.equal(selected.value, '서울숲');
+  assert.equal(input.value, '서울숲');
+
+  input.value = '';
+  input.handlers.input({});
   assert.equal(selected.value, '');
   assert.equal(address.hidden, true);
-  assert.equal(open.hidden, true);
-  assert.equal(changes, 2);
-  click('toggle');
-  click('choose', naverShare);
-  assert.equal(open.href, naverLink);
-  click('toggle');
-  input.value = '  서울숲  ';
-  form.handlers.submit({ preventDefault: assert.fail, stopPropagation: assert.fail });
-  assert.equal(selected.value, '서울숲');
-  assert.equal(changes, 4);
+  assert.equal(open.href, 'https://map.naver.com/p/');
+  assert.deepEqual(changes, ['서울숲 & 카페', naverShare, naverLink, '서울숲', '']);
 });

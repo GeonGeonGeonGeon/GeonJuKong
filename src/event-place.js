@@ -42,7 +42,7 @@ export function eventPlaceDetails(value) {
 }
 
 function mapLink(href, className) {
-  return `<a class="${className}" data-action="event-open-map" href="${e(href)}" target="_blank" rel="noopener noreferrer"${href ? '' : ' hidden'}>네이버지도 열기</a>`;
+  return `<a class="${className}" data-action="event-open-map" href="${e(href)}" target="_blank" rel="noopener noreferrer">네이버 지도 열기</a>`;
 }
 
 export function eventPlaceSummary(value) {
@@ -51,115 +51,66 @@ export function eventPlaceSummary(value) {
   return `<div class="event-place-info"><strong>${e(place.name)}</strong>${place.address ? `<span class="event-place-address">${e(place.address)}</span>` : ''}${place.href ? mapLink(place.href, 'event-place-link') : ''}</div>`;
 }
 
-export function eventPlacePicker(value, recent, pin) {
+export function eventPlaceField(value, pin) {
   const place = eventPlaceDetails(value);
-  const choices = recent.map(location => {
-    const info = eventPlaceDetails(location);
-    return `<button class="secondary" type="button" data-place-action="choose" data-place-value="${e(location)}">${e(info.name)}${info.address ? `<span class="event-place-address">${e(info.address)}</span>` : ''}</button>`;
-  }).join('');
   return `<div class="event-place-field">
-    <span id="event-place-label" class="event-place-caption">장소</span>
+    <label for="event-place-input" class="event-place-caption">장소</label>
     <input type="hidden" name="location" value="${e(value)}">
-    <div class="event-place-card"${place.href ? ' data-has-map' : ''}>
-      <button type="button" class="event-place-toggle" data-place-action="toggle" aria-labelledby="event-place-label event-place-value" aria-expanded="false" aria-controls="event-place-panel">
-        <span class="event-place-graphic" aria-hidden="true">${pin}</span>
-        <span class="event-place-card-body">
-          <span class="event-place-info"><strong id="event-place-value">${e(place.name || '장소 선택')}</strong><span class="event-place-address" data-place-address${place.address ? '' : ' hidden'}>${e(place.address)}</span></span>
-          <span class="event-place-toggle-label" aria-hidden="true">선택</span>
-        </span>
-      </button>
-      ${mapLink(place.href, 'event-place-link event-place-open')}
-    </div>
-    <div id="event-place-panel" class="event-place-panel" hidden>
-      <div class="event-place-actions"><a class="secondary" data-action="event-open-map" data-place-search href="${naverMap}" target="_blank" rel="noopener noreferrer">네이버지도에서 검색</a></div>
-      <textarea id="event-place-query" rows="3" maxlength="${EVENT_LOCATION_LIMIT}" aria-label="네이버지도 공유 문구 또는 장소 이름" placeholder="네이버지도 공유 문구 또는 장소 이름" spellcheck="false"></textarea>
-      <div class="event-place-actions">
-        <button class="primary" type="button" data-place-action="apply">이 장소 선택</button>
-        <button class="text-button danger" type="button" data-place-action="clear"${value ? '' : ' hidden'}>장소 지우기</button>
+    <div class="event-place-card">
+      <span class="event-place-graphic" aria-hidden="true">${pin}</span>
+      <div class="event-place-card-body">
+        <div class="event-place-info">
+          <input id="event-place-input" type="text" value="${e(place.name)}" maxlength="${EVENT_LOCATION_LIMIT}" placeholder="장소 이름 또는 링크" autocomplete="off" spellcheck="false">
+          <span class="event-place-address" data-place-address${place.address ? '' : ' hidden'}>${e(place.address)}</span>
+        </div>
+        ${mapLink(place.href || naverMap, 'event-place-link event-place-open')}
       </div>
-      ${choices ? `<div class="event-place-options" aria-label="최근 장소" role="group"><span>최근 장소</span>${choices}</div>` : ''}
-      <p class="event-place-error" role="alert" data-place-error hidden></p>
     </div>
   </div>`;
 }
 
-export function bindEventPlacePicker(form, onChange) {
+export function bindEventPlaceField(form, onChange) {
   const field = form?.querySelector('.event-place-field');
   if (!field) return;
   const selected = field.querySelector('[name="location"]');
-  const card = field.querySelector('.event-place-card');
-  const toggle = field.querySelector('[data-place-action="toggle"]');
-  const panel = field.querySelector('#event-place-panel');
-  const input = field.querySelector('#event-place-query');
-  const name = field.querySelector('#event-place-value');
+  const input = field.querySelector('#event-place-input');
   const address = field.querySelector('[data-place-address]');
-  const error = field.querySelector('[data-place-error]');
-  const clear = field.querySelector('[data-place-action="clear"]');
-  const search = field.querySelector('[data-place-search]');
   const openMap = field.querySelector('.event-place-open');
 
-  function updateCard() {
-    const place = eventPlaceDetails(selected.value);
-    name.textContent = place.name || '장소 선택';
+  function updateLocation(text, pasted = false) {
+    const value = text.trim();
+    const place = eventPlaceDetails(value);
+    const message = value.length > EVENT_LOCATION_LIMIT ? '장소 이름이나 지도 링크가 너무 길어요.'
+      : value && !place.href ? '장소 이름이나 네이버 지도 공유 링크 하나를 입력해 주세요.' : '';
+    input.setCustomValidity(message);
+    if (message) return false;
+
+    if (pasted) input.value = place.name;
     address.textContent = place.address;
     address.hidden = !place.address;
-    clear.hidden = !selected.value;
-    openMap.href = place.href;
-    openMap.hidden = !place.href;
-    card.toggleAttribute('data-has-map', Boolean(place.href));
-  }
-
-  function updateSearch() {
-    const place = eventPlaceDetails(input.value);
-    search.href = place.href || naverMap;
-    error.hidden = true;
-  }
-
-  function setPanel(open) {
-    panel.hidden = !open;
-    toggle.setAttribute('aria-expanded', String(open));
-    if (open) {
-      input.value = selected.value;
-      updateSearch();
-    } else toggle.focus();
-  }
-
-  function choose(value) {
+    openMap.href = place.href || naverMap;
     if (selected.value !== value) {
       selected.value = value;
-      updateCard();
       onChange();
     }
-    setPanel(false);
-  }
-
-  function apply() {
-    const value = input.value.trim();
-    const place = parseLocation(value);
-    let message = '';
-    if (!place.name && !place.url && !place.invalidLink) message = '장소 이름이나 네이버지도 공유 문구를 입력해 주세요.';
-    else if (place.invalidLink) message = '네이버지도 공유 링크 하나를 붙여 넣어 주세요.';
-    error.textContent = message;
-    error.hidden = !message;
-    if (message) { input.focus(); return false; }
-    choose(value);
     return true;
   }
 
-  field.addEventListener('click', event => {
-    const button = event.target.closest('[data-place-action]');
-    if (!button) return;
-    const { placeAction, placeValue } = button.dataset;
-    if (placeAction === 'toggle') setPanel(panel.hidden);
-    if (placeAction === 'apply') apply();
-    if (placeAction === 'choose') choose(placeValue);
-    if (placeAction === 'clear') choose('');
+  input.addEventListener('input', event => {
+    if (!event.isComposing) updateLocation(input.value);
   });
-  input.addEventListener('input', updateSearch);
-  form.addEventListener('submit', event => {
-    if (!panel.hidden && input.value.trim() && input.value.trim() !== selected.value && !apply()) {
-      event.preventDefault();
-      event.stopPropagation();
+  input.addEventListener('compositionend', () => updateLocation(input.value));
+  input.addEventListener('blur', () => {
+    if (input.validity.valid) input.value = eventPlaceDetails(selected.value).name;
+  });
+  input.addEventListener('paste', event => {
+    const value = event.clipboardData?.getData('text/plain').trim();
+    // A single-line input strips the line breaks that separate the shared name and address.
+    if (!value || (!/[\r\n]/.test(value) && value.search(linkPattern) === -1)) return;
+    event.preventDefault();
+    if (!updateLocation(value, true)) {
+      input.value = value.replace(/[\r\n]+/g, ' ');
+      input.reportValidity();
     }
   });
 }

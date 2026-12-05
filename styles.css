@@ -116,6 +116,29 @@ dialog::backdrop{touch-action:none}
 .event-target-label i{width:8px;height:8px;border-radius:50%;background:var(--event-color);flex:none}
 .event-target-option input:checked+.event-target-label{background:var(--event-background);border-color:var(--event-color);font-weight:600}
 
+.event-place-field{min-width:0;margin:14px 0}
+.event-place-caption{display:block;margin-bottom:7px;color:var(--muted);font-size:11px}
+.event-place-card{display:block;width:100%;padding:0;overflow:hidden;border:1px solid var(--line);border-radius:12px;background:var(--white);text-align:left}
+.event-place-card:hover,.event-place-card[aria-expanded=true]{border-color:var(--muted)}
+.event-place-graphic{display:grid;min-height:68px;place-items:center;color:#405546;background-color:#e8ede4;background-image:linear-gradient(#dce4d9 1px,transparent 1px),linear-gradient(90deg,#dce4d9 1px,transparent 1px);background-size:16px 16px}
+.event-place-graphic .icon{width:28px;height:28px}
+.event-place-card-body{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:10px 12px}
+.event-place-card-body strong,.event-place-link,.event-place-options button{min-width:0;overflow-wrap:anywhere}
+.event-place-card-body>span{flex-shrink:0;color:var(--muted);font-size:11px}
+.event-place-panel{margin-top:8px;padding:10px;border:1px solid var(--line);border-radius:10px}
+#record-form .event-place-panel input{margin:0;min-height:44px;font-size:16px}
+.event-place-actions,.event-place-options{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin-top:8px}
+.event-place-actions a{text-decoration:none}
+.event-place-hint{margin:8px 0 0;color:var(--muted);font-size:12px}
+.event-place-options>span{width:100%;color:var(--muted);font-size:11px}
+.event-place-panel button,.event-place-panel a,.event-place-preview summary{min-height:44px}
+.event-place-error{margin:8px 0 0;color:var(--danger);font-size:12px;overflow-wrap:anywhere}
+.event-place-link{display:inline-flex;align-items:center;gap:4px;color:var(--green);font-size:12px;line-height:1.4}
+.event-place-link .icon{width:14px;height:14px;flex:none}
+.event-place-preview summary{padding:10px 0;color:var(--green);cursor:pointer}
+.event-place-preview iframe{display:block;width:100%;height:218px;border:1px solid var(--line);border-radius:10px}
+.event-place-field [hidden]{display:none}
+
 .calendar-layout,.calendar-layout>*,.calendar-week,.calendar-grid,.calendar-day{min-width:0}
 .calendar-day{width:100%}
 .date-detail{overflow-wrap:anywhere}

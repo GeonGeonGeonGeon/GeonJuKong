@@ -98,8 +98,8 @@ test('individual diary cards keep every post, search results, detail actions and
       await click({ view: 'memories' });
       await click({ action: 'new', kind: 'event' });
       assert.match(editor.innerHTML, /<h2 id="dialog-title">우리의 약속<\/h2>/);
-      assert.match(editor.innerHTML, /<label>메모<textarea/); assert.match(editor.innerHTML, /기록하기<\/button>/);
-      assert.doesNotMatch(editor.innerHTML, /일기/);
+      assert.match(editor.innerHTML, /name="location"/); assert.match(editor.innerHTML, /약속 추가<\/button>/);
+      assert.doesNotMatch(editor.innerHTML, /일기|<label>메모<textarea/);
       await click({ action: 'close' }); await click({ action: 'new', kind: 'comment' });
       assert.match(editor.innerHTML, /<h2 id="dialog-title">댓글 수정<\/h2>/);
       assert.match(editor.innerHTML, /<label>이야기<textarea/); assert.match(editor.innerHTML, /기록하기<\/button>/);

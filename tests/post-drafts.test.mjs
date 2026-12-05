@@ -99,13 +99,13 @@ test('app autosaves, restores and discards only post forms across navigation, ac
     if (!tag) return;
     const attr = name => tag[1].match(new RegExp(`data-${name}="([^"]*)"`))?.[1] || '';
     const elements = {};
-    for (const name of ['date', 'title', 'text', 'time', 'postId', 'endDate', 'endTime', 'target']) {
+    for (const name of ['date', 'title', 'text', 'time', 'postId', 'endDate', 'endTime', 'target', 'location']) {
       const escaped = value.match(new RegExp(`<input[^>]*name="${name}"[^>]*value="([^"]*)"`))?.[1] ?? (name === 'text' ? value.match(/<textarea[^>]*name="text"[^>]*>([\s\S]*?)<\/textarea>/)?.[1] : '') ?? '';
       elements[name] = { name, value: escaped.replaceAll('&lt;', '<').replaceAll('&gt;', '>').replaceAll('&amp;', '&') };
     }
     elements.files = { name: 'files', files: [], value: '' };
     const error = { textContent: '' }, button = { textContent: 'Save', isConnected: true };
-    form = { id: 'record-form', dataset: { kind: attr('kind'), id: attr('id'), version: attr('version') }, elements, hidden: false, querySelector: selector => selector === '[type="submit"]' ? button : error, error };
+    form = { id: 'record-form', dataset: { kind: attr('kind'), id: attr('id'), version: attr('version') }, elements, hidden: false, querySelector: selector => ({ '[type="submit"]': button, '.form-error': error })[selector] || null, error };
     for (const element of Object.values(elements)) element.form = form;
   } });
   globalThis.window = { APP_CONFIG: { supabaseUrl: 'https://example.test', supabaseAnonKey: 'public' }, addEventListener: (name, fn) => windowListeners.set(name, fn), scrollTo() {}, GEONJUKONG_NATIVE: { active: true, onBack: async fn => { back = fn; }, listen: async fn => { link = fn; }, closeBrowser: async () => {} } };

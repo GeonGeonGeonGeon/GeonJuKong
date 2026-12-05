@@ -19,6 +19,7 @@ export function validateRecord(kind, data) {
   if (['event', 'post'].includes(kind) && (!/^\d{4}-\d{2}-\d{2}$/.test(data.date || '') || dateKey(new Date(`${data.date}T12:00:00`)) !== data.date)) throw new Error('올바른 날짜를 선택해 주세요.');
   if (kind === 'event' && data.time && !/^([01]\d|2[0-3]):[0-5]\d$/.test(data.time)) throw new Error('올바른 시간을 선택해 주세요.');
   if (kind === 'event' && data.target !== undefined && !['shared', 'member-1', 'member-2'].includes(data.target)) throw new Error('일정 대상을 다시 선택해 주세요.');
+  if (kind === 'event' && data.location !== undefined && (typeof data.location !== 'string' || data.location.length > EVENT_LOCATION_LIMIT)) throw new Error('장소 이름이나 지도 링크를 확인해 주세요.');
   if (kind === 'event' && data.endDate) {
     if (!/^\d{4}-\d{2}-\d{2}$/.test(data.endDate) || dateKey(new Date(`${data.endDate}T12:00:00`)) !== data.endDate || data.endDate < data.date) throw new Error('종료 날짜를 확인해 주세요.');
     if (data.time && data.endTime && new Date(`${data.endDate}T${data.endTime}:00`) <= new Date(`${data.date}T${data.time}:00`)) throw new Error('종료 시간은 시작 시간보다 뒤여야 합니다.');
@@ -27,6 +28,7 @@ export function validateRecord(kind, data) {
   if (kind === 'comment' && data.replyTo !== undefined && data.replyTo !== null && (typeof data.replyTo !== 'string' || !data.replyTo.trim() || data.replyTo === data.postId)) throw new Error('올바른 답글 대상을 선택해 주세요.');
   return data;
 }
+export const EVENT_LOCATION_LIMIT = 2000;
 export function nextDay(key) { const d = new Date(`${key}T12:00:00`); d.setDate(d.getDate() + 1); return dateKey(d); }
 export function eventOnDate(row, key) {
   const data = row.data;
@@ -40,7 +42,7 @@ export function googleEvent(item) {
   if (!start || item.status === 'cancelled') return null;
   const d = item.start.dateTime ? new Date(start) : null;
   const target = item.extendedProperties?.shared?.geonjukongTarget;
-  return { id: item.id, kind: 'event', author_id: item.creator?.email || '', created_at: item.created, data: { title: item.summary || '(제목 없음)', text: item.description || '', date: d ? dateKey(d) : start, time: d ? `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}` : '', end: item.end, target: ['member-1', 'member-2'].includes(target) ? target : 'shared', google: true } };
+  return { id: item.id, kind: 'event', author_id: item.creator?.email || '', created_at: item.created, data: { title: item.summary || '(제목 없음)', text: item.description || '', date: d ? dateKey(d) : start, time: d ? `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}` : '', end: item.end, target: ['member-1', 'member-2'].includes(target) ? target : 'shared', location: item.location || '', google: true } };
 }
 export function safeFileType(file) {
   const type = file.type.toLowerCase();

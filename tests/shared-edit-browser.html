@@ -2,7 +2,7 @@
 <meta charset="utf-8">
 <title>Shared edit browser verification</title>
 <pre id="result">Running browser verification</pre>
-<iframe src="/?selfcheck=1#memories" width="800" height="750"></iframe>
+<iframe src="/#memories" width="800" height="750"></iframe>
 <script type="module">
 const output = document.querySelector('#result');
 const frame = document.querySelector('iframe');
@@ -11,7 +11,7 @@ const { local } = await import('/src/storage.js');
 const report = [];
 const mark = message => { report.push('PASS ' + message); output.textContent = report.join('\n'); };
 const assert = (value, message) => { if (!value) throw new Error(message); };
-const query = selector => frame.contentDocument.querySelector(selector);
+const query = selector => frame.contentDocument?.querySelector(selector);
 async function until(test, message) {
   for (let i = 0; i < 150; i++) {
     const result = await test();
@@ -84,6 +84,7 @@ try {
   const pink = await until(() => query(detail(2)), 'Pink editor label missing');
   assert(app.getComputedStyle(pink).backgroundColor === 'rgb(252, 238, 244)', 'Wrong pink color');
   assert(query('#editor .post-text')?.textContent === 'Edited by the partner', 'Notice opened the wrong post');
+  await click('#editor [data-action="close"]');
   await click('[data-action="notice-list"]');
   assert(!query(item(photoEdit.id))?.classList.contains('unread') && query(item(textEdit.id))?.classList.contains('unread'), 'Opening one notice marked an unrelated notice read');
   await click('#editor [data-action="close"]');
@@ -97,8 +98,10 @@ try {
   ]);
   assert(outcomes[0].status === 'fulfilled' && outcomes[1].status === 'rejected', 'The stale concurrent write was not rejected');
   assert((await edits(original.id)).length === 3, 'A stale write generated a notice');
-  await click('[data-action="refresh"]');
-  await until(() => query('.memory-excerpt[data-id="' + original.id + '"]')?.textContent === 'Edited by the first account', 'Updated post not visible');
+  const previousDocument = frame.contentDocument;
+  app.location.reload();
+  await until(() => frame.contentDocument !== previousDocument
+    && query('.memory-excerpt[data-id="' + original.id + '"]')?.textContent === 'Edited by the first account', 'Updated post not visible after reloading');
   await click('.title-button[data-id="' + original.id + '"]');
   const blue = await until(() => query(detail(1)), 'Blue editor label missing');
   assert(app.getComputedStyle(blue).backgroundColor === 'rgb(234, 246, 253)', 'Wrong blue color');

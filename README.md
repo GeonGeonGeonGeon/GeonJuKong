@@ -115,6 +115,14 @@ API 연결 권한은 `openid`, `email`, `profile`, `calendar.events`, `drive.fil
 
 일정은 별도 서버에 복제하지 않고 해당 Google Calendar를 기준으로 관리합니다. 시간은 현재 기기의 로컬 시간으로 입력·표시하며, Google에 시간대 오프셋을 포함한 ISO 시각을 전송합니다. 종일 일정의 종료일은 Google API의 배타적 종료 규칙을 적용합니다. 반복 일정은 조회된 해당 회차 편집이며 반복 규칙 편집 UI는 없습니다.
 
+#### 약속 장소 지도 연동
+
+장소 카드에서 네이버지도, 카카오맵, Google 지도를 열 수 있습니다. 지도에서 원하는 장소의 **공유 링크**를 복사해 카드에 붙여 넣고 **이 장소 선택**을 누르세요. 저장한 링크는 일정 목록과 장소 카드에서 해당 지도 서비스로 열립니다. 링크 열기에는 API 키가 필요 없습니다. [네이버지도 장소 공유](https://help.naver.com/service/5637/contents/18766?osType=PC) · [카카오맵 지도 링크](https://apis.map.kakao.com/web/guide/)
+
+장소 이름이나 주소를 카드 안에서 Google 지도로 미리 보려면 결제가 설정된 Google Cloud 프로젝트에서 Maps Embed API를 사용 설정하고, 해당 API로 제한한 브라우저 키를 `config.js`의 `googleMapsEmbedKey`에 입력하세요. 웹 배포 시 키의 웹사이트 제한에 실제 앱 주소를 등록하세요. [Maps Embed API 설정](https://developers.google.com/maps/documentation/embed/quickstart)
+
+`maps.app.goo.gl` 같은 짧은 공유 링크는 **Google 지도 열기**로 확인할 수 있습니다. Google 지도에서 복사한 `https://www.google.com/maps/embed?pb=…` 형태의 삽입용 URL은 앱에 키를 설정하지 않아도 카드에서 미리 볼 수 있습니다.
+
 ### 4. 공유 Google Drive
 
 1. 원본 파일의 소유자가 될 한 사람의 Drive에서 전용 폴더를 생성합니다.
@@ -161,7 +169,9 @@ npm run build
 실제 운영 전 아래를 두 기기에서 확인하세요.
 
 1. 두 허용 계정은 같은 게시글·댓글·버킷리스트와 프로필을 읽고 제3 계정은 서버 조회가 거부되는지
-2. 상대방 글 수정/삭제가 서버에서도 거부되고 본인 글만 수정되는지
+2. 두 계정이 서로의 글과 첨부를 수정할 수 있고, 작성자만 글을 삭제할 수 있는지
+   - 글과 첨부에 각 항목을 마지막으로 수정한 계정의 색이 표시되는지
+   - 상대방에게만 수정 알림이 오고, 알림을 누르면 해당 글이 열리는지
 3. Google Calendar와 앱 양쪽에서 생성/수정/삭제 후 다시 조회하면 같은 결과인지
 4. 두 계정에서 각각 Drive 폴더 선택 후 원본 업로드/상대 파일 열기가 되는지
 5. S23/아이폰의 실제 JPEG·HEIC·MP4·MOV 파일이 원본 크기로 보관되고 재생/다운로드되는지

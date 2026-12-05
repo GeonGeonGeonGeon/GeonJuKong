@@ -7,5 +7,7 @@ window.APP_CONFIG = Object.freeze({
   googleProjectNumber: '442150441344',
   calendarId: '78faf1692ed0326872ee0c8b926b6902d24074195d797b1d4a41a06f0012e291@group.calendar.google.com',
   driveFolderId: '1O0_HXwM-I14kNi4auiwAsxkY2t3tloZz',
+  // 선택 사항. 카드 안 지도 미리보기에는 Maps Embed API를 허용한 브라우저 키를 사용합니다.
+  googleMapsEmbedKey: '',
   vapidPublicKey: ''
 });

@@ -147,6 +147,14 @@ async function rest(path, options = {}) {
     return response.status === 204 ? null : response.json();
   }, options);
 }
+const postEditConflict = '다른 곳에서 게시글이 수정되었거나 삭제되었어요. 작성한 내용을 복사한 뒤 게시글을 다시 열어 확인해 주세요.';
+const postVersion = row => row.updated_at || row.created_at;
+const nextPostVersion = row => new Date(Math.max(Date.now(), Date.parse(postVersion(row)) + 1)).toISOString();
+const postEditorSlot = userId => userId === 'demo-me' ? 1 : 2;
+const postEditFields = ({ title, text, date, files }) => ({ title, text: text || '', date, files: Array.isArray(files) ? files : [] });
+const postTextChanged = (before, after) => ['title', 'text', 'date'].some(key => before[key] !== after[key]);
+const postMediaChanged = (before, after) => JSON.stringify(before.files) !== JSON.stringify(after.files);
+
 export const repository = {
   async bucketItems(options = {}) { return rest('bucket_items?select=*&order=created_at.asc,id.asc', options); },
   async saveBucketItem(userId, data, id, expectedVersion) {
@@ -196,8 +204,7 @@ export const repository = {
   async save(mode, userId, kind, data, existingId, expectedVersion) {
     validateRecord(kind, data);
     const guardedUpdate = Boolean(existingId && kind === 'post');
-    const conflict = '다른 곳에서 게시글이 수정되었거나 삭제되었어요. 작성한 내용을 복사한 뒤 게시글을 다시 열어 확인해 주세요.';
-    if (guardedUpdate && !expectedVersion) throw new Error(conflict);
+    if (guardedUpdate && !expectedVersion) throw new Error(postEditConflict);
     if (mode === 'demo') {
       const records = await local.list();
       const old = existingId ? records.find(r => r.id === existingId) : null;
@@ -207,23 +214,27 @@ export const repository = {
         if (old && (old.data.postId !== data.postId || old.data.replyTo !== data.replyTo)) throw new Error('답글 대상을 바꿀 수 없습니다.');
         if (!old && data.replyTo && !records.some(row => row.id === data.replyTo && row.kind === 'comment' && row.data.postId === data.postId && !row.data.replyTo)) throw new Error('같은 기록의 댓글에만 답글을 작성할 수 있습니다.');
       }
-      if (guardedUpdate && !old) throw new Error(conflict);
+      if (guardedUpdate && !old) throw new Error(postEditConflict);
       if (existingId && (!old || old.author_id !== userId && !['post', 'event'].includes(kind))) throw new Error('작성자만 수정할 수 있습니다.');
-      const updated = guardedUpdate ? new Date(Math.max(Date.now(), Date.parse(old.updated_at || old.created_at) + 1)).toISOString() : new Date().toISOString();
+      const updated = guardedUpdate ? nextPostVersion(old) : new Date().toISOString();
       const row = { id: existingId || crypto.randomUUID(), kind, author_id: old?.author_id || userId, data, created_at: old?.created_at || new Date().toISOString(), updated_at: updated };
       if (guardedUpdate) {
-        const previousFiles = Array.isArray(old.data.files) ? old.data.files : [];
-        const files = Array.isArray(data.files) ? data.files : [];
-        const textChanged = old.data.title !== data.title || (old.data.text || '') !== (data.text || '') || old.data.date !== data.date;
-        const mediaChanged = JSON.stringify(previousFiles) !== JSON.stringify(files);
-        const editorSlot = userId === 'demo-me' ? 1 : 2;
+        const before = postEditFields(old.data), after = postEditFields(data);
+        const textChanged = postTextChanged(before, after), mediaChanged = postMediaChanged(before, after);
+        const editorSlot = postEditorSlot(userId);
         row.post_text_editor = textChanged ? editorSlot : old.post_text_editor;
         row.post_media_editor = mediaChanged ? editorSlot : old.post_media_editor;
-        const notice = textChanged || mediaChanged ? {
-          id: crypto.randomUUID(), kind: 'post_edit_notice', author_id: userId, parent_id: existingId, created_at: updated,
-          data: { text: 'Post updated', textChanged, mediaChanged, mediaAdded: mediaChanged && files.some(file => !previousFiles.some(previous => previous.id === file.id)), editorSlot }
-        } : undefined;
-        if (!await local.putIfVersion(row, expectedVersion, notice)) throw new Error(conflict);
+        row.pending_post_edits = old.pending_post_edits;
+        if (textChanged || mediaChanged) {
+          const pending = old.pending_post_edits?.[userId];
+          const changed = ['title', 'text', 'date'].filter(key => before[key] !== after[key]);
+          if (mediaChanged) changed.push('files');
+          const values = fields => Object.fromEntries(changed.map(key => [key, fields[key]]));
+          row.pending_post_edits = { ...old.pending_post_edits, [userId]: {
+            before: { ...values(before), ...pending?.before }, after: { ...pending?.after, ...values(after) }
+          } };
+        }
+        if (!await local.putIfVersion(row, expectedVersion)) throw new Error(postEditConflict);
       }
       else await local.put(row);
       return row;
@@ -235,11 +246,35 @@ export const repository = {
       if (guardedUpdate) {
         const visible = await rest(`records?id=eq.${encodeURIComponent(existingId)}&select=updated_at&limit=1`);
         if (visible[0]?.updated_at === expectedVersion) throw new Error('이 게시글을 수정할 권한이 없어요. 공유 공간 설정을 확인해 주세요.');
-        throw new Error(conflict);
+        throw new Error(postEditConflict);
       }
       throw new Error('작성자만 수정할 수 있습니다.');
     }
     return rows[0];
+  },
+  async finishPostEdit(mode, userId, id, expectedVersion) {
+    if (mode === 'live') {
+      await rest('rpc/finish_post_edit', { method: 'POST', body: JSON.stringify({ post_id: id, expected_version: expectedVersion }) });
+      return;
+    }
+    const post = (await local.list()).find(row => row.id === id && row.kind === 'post');
+    if (!post) throw new Error(postEditConflict);
+    const pending = post.pending_post_edits?.[userId];
+    if (!pending) return post;
+    if (postVersion(post) !== expectedVersion) throw new Error(postEditConflict);
+
+    const { before, after } = pending;
+    const textChanged = postTextChanged(before, after), mediaChanged = postMediaChanged(before, after);
+    const mediaAdded = mediaChanged && after.files.some(file => !before.files.some(previous => previous.id === file.id));
+    const pendingEdits = { ...post.pending_post_edits };
+    delete pendingEdits[userId];
+    const saved = { ...post, updated_at: nextPostVersion(post), pending_post_edits: pendingEdits };
+    const notice = textChanged || mediaChanged ? {
+      id: crypto.randomUUID(), kind: 'post_edit_notice', author_id: userId, parent_id: id, created_at: saved.updated_at,
+      data: { text: 'Post updated', textChanged, mediaChanged, mediaAdded, editorSlot: postEditorSlot(userId) }
+    } : undefined;
+    if (!await local.putIfVersion(saved, expectedVersion, notice)) throw new Error(postEditConflict);
+    return saved;
   },
   async remove(mode, userId, row) {
     if (row.author_id !== userId && row.kind !== 'event') throw new Error('작성자만 삭제할 수 있습니다.');

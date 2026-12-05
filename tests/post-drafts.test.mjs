@@ -282,6 +282,7 @@ test('app autosaves, restores and discards only post forms across navigation, ac
       const event = { id: 'auto-event', kind: 'event', author_id: 'demo-me', created_at: row.created_at, data: { title: 'Original event', date: '2026-11-01', time: '09:00', endDate: '2026-11-03', endTime: '10:00', text: 'Original memo', target: 'shared' } };
       rows.set(event.id, event); await click({ action: 'refresh' });
       await click({ action: 'edit-event', id: event.id }); assert.doesNotMatch(editor.innerHTML, /type="submit"/);
+      assert.doesNotMatch(editor.innerHTML, /complete-post-edit|수정 완료|상대방에게 알림/);
       assert.doesNotMatch(editor.innerHTML, /name="(?:time|endDate|endTime|text)"/);
       input('title', 'Updated event'); input('date', '2026-11-02');
       form.elements.target.value = 'member-2'; await listeners.get('change')({ target: form.elements.target });
@@ -321,6 +322,7 @@ test('app autosaves, restores and discards only post forms across navigation, ac
         liveUser = { id: 'demo-me', email: 'one' }; await link('com.geonjukong.couple://auth/callback');
         await click({ action: 'refresh' });
         await click({ action: 'edit-event', id: remote.id }); assert.doesNotMatch(editor.innerHTML, /type="submit"/);
+        assert.doesNotMatch(editor.innerHTML, /complete-post-edit|수정 완료|상대방에게 알림/);
         input('title', 'Google updated'); input('date', '2026-11-02');
         form.elements.target.value = 'member-1'; await listeners.get('change')({ target: form.elements.target });
         await back(); assert.equal(editor.open, false); assert.equal(calls.length, 1);

@@ -206,6 +206,11 @@ test('ordinary shared post edits compare the version seen when editing and rejec
   try {
     globalThis.fetch = async (url, options) => {
       const parsed = new URL(url);
+      if (parsed.pathname.endsWith('/rpc/finish_post_edit')) {
+        assert.equal(options.method, 'POST');
+        assert.deepEqual(JSON.parse(options.body), { post_id: server.id, expected_version: server.updated_at });
+        return new Response(null, { status: 204 });
+      }
       assert.equal(parsed.searchParams.get('id'), 'eq.post');
       if (options.method === undefined) return Response.json([{ updated_at: server.updated_at }]);
       assert.equal(options.method, 'PATCH');
@@ -219,6 +224,7 @@ test('ordinary shared post edits compare the version seen when editing and rejec
     await assert.rejects(repository.save('live', 'user-2', 'post', update('no version'), 'post'), /수정되었거나 삭제/);
     denyWrite = true;
     await assert.rejects(repository.save('live', 'user-2', 'post', update('denied'), 'post', server.updated_at), /수정할 권한/);
+    await repository.finishPostEdit('live', 'user-2', server.id, server.updated_at);
 
     let stored = { ...server, updated_at: version, data: update('before') };
     local.list = async () => [{ ...stored }];
@@ -236,8 +242,22 @@ test('ordinary shared post edits compare the version seen when editing and rejec
     assert.equal(outcomes.filter(result => result.status === 'fulfilled').length, 1);
     assert.equal(outcomes.filter(result => result.status === 'rejected').length, 1);
     assert.equal(stored.data.title, 'first');
+    const firstSave = stored;
+    await repository.save('demo', 'demo-me', 'post', update('second'), 'post', firstSave.updated_at);
+    assert.equal(notices.length, 0);
+    await assert.rejects(repository.finishPostEdit('demo', 'demo-me', 'post', firstSave.updated_at), /수정되었거나 삭제/);
+    const finalVersion = stored.updated_at;
+    await Promise.allSettled([
+      repository.finishPostEdit('demo', 'demo-me', 'post', finalVersion),
+      repository.finishPostEdit('demo', 'demo-me', 'post', finalVersion)
+    ]);
+    await repository.finishPostEdit('demo', 'demo-me', 'post', finalVersion);
     assert.equal(notices.length, 1);
     assert.equal(notices[0].author_id, 'demo-me');
+    await repository.save('demo', 'demo-me', 'post', update('temporary'), 'post', stored.updated_at);
+    await repository.save('demo', 'demo-me', 'post', update('second'), 'post', stored.updated_at);
+    await repository.finishPostEdit('demo', 'demo-me', 'post', stored.updated_at);
+    assert.equal(notices.length, 1);
   } finally {
     globalThis.fetch = previousFetch;
     local.list = previousList;

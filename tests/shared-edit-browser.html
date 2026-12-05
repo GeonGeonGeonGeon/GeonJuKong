@@ -54,13 +54,15 @@ try {
   assert(!query('#editor [data-action="delete"]'), 'Other author can delete the post');
   await click('#editor [data-action="edit"]');
   const text = await until(() => query('#record-form [name="text"]'), 'Shared edit form missing');
-  change(text, '아침에 운동했어요\n저녁에 영화 봤어요', 'input');
-  const textEdit = await until(async () => (await edits(original.id)).find(row => row.data.textChanged), 'Partner text edit notice not committed');
-  assert(textEdit.author_id === 'demo-partner' && textEdit.data.editorSlot === 2, 'Wrong text edit attribution');
+  const firstEdit = '아침에 운동했어요\n저녁에 영화 봤어요';
+  change(text, firstEdit, 'input');
+  await until(async () => (await post())?.data.text === firstEdit, 'First autosave not committed');
+  assert((await edits(original.id)).length === 0, 'The first autosave created a notice');
   const revisedText = '아침에 운동했어요\n저녁에 공연 봤어요';
   change(text, revisedText, 'input');
   await until(async () => (await post())?.data.text === revisedText, 'Second autosave not committed');
-  mark('Other account can edit the post and create a text edit notice through IndexedDB');
+  assert((await edits(original.id)).length === 0, 'The second autosave created a notice');
+  mark('The other account can edit the post and autosave multiple times without creating a notice');
 
   const fileInput = query('#record-form [name="files"]');
   const png = Uint8Array.from(atob('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aHB0AAAAASUVORK5CYII='), char => char.charCodeAt(0));
@@ -68,22 +70,30 @@ try {
   transfer.items.add(new app.File([png], 'verification.png', { type: 'image/png' }));
   fileInput.files = transfer.files;
   fileInput.dispatchEvent(new app.Event('change', { bubbles: true }));
-  const photoEdit = await until(async () => (await edits(original.id)).find(row => row.data.mediaAdded), 'Photo addition notice not committed');
-  const added = await post();
+  const added = await until(async () => { const saved = await post(); return saved?.data.files.length && saved; }, 'Photo autosave not committed');
   assert(added.author_id === original.author_id && added.post_text_editor === 2 && added.post_media_editor === 2, 'Wrong author or edit slots');
   assert(added.data.files.length === 1 && (await local.file(added.data.files[0].id)).blob.size > 0, 'Photo blob missing from IndexedDB');
   await click('#editor [data-action="close"]');
   await until(() => !query('#editor').open, 'Autosave did not finish on close');
+  assert((await edits(original.id)).length === 0, 'Closing the editor created a notice');
+  await click('.title-button[data-id="' + original.id + '"]');
+  await click('#editor [data-action="edit"]');
+  await click('#record-form [data-action="complete-post-edit"]');
+  await until(() => !query('#editor').open, 'Completion did not close the editor');
+  const [editNotice, duplicate] = await edits(original.id);
+  assert(editNotice && !duplicate, 'Expected a single notice after completion');
+  assert(editNotice.author_id === 'demo-partner' && editNotice.data.editorSlot === 2, 'Wrong edit attribution');
+  assert(editNotice.data.textChanged && editNotice.data.mediaAdded, 'The notice did not combine text and photo changes');
   await click('[data-action="notice-list"]');
-  assert(!query(item(textEdit.id)) && !query(item(photoEdit.id)), 'Editor got their own notices');
+  assert(!query(item(editNotice.id)), 'Editor got their own notice');
   await click('#editor [data-action="close"]');
-  mark('Photo addition persists the image and an independent notice for the other account');
+  mark('Closing and reopening preserves the saved photo and one completion notice combines text and photo changes');
 
   await switchTo('demo-me');
   await click('[data-action="notice-list"]');
-  const notice = await until(() => query(item(photoEdit.id)), 'Photo notice not shown to recipient');
-  assert(notice.classList.contains('unread') && query(item(textEdit.id))?.classList.contains('unread'), 'Edit notices were not independently unread');
-  await click(item(photoEdit.id));
+  const notice = await until(() => query(item(editNotice.id)), 'Edit notice not shown to recipient');
+  assert(notice.classList.contains('unread'), 'Edit notice was not unread');
+  await click(item(editNotice.id));
   const pink = await until(() => query(detail(2)), 'Pink editor label missing');
   assert(app.getComputedStyle(pink).backgroundColor === 'rgb(252, 238, 244)', 'Wrong pink color');
   const body = query('#editor .post-text');
@@ -94,7 +104,7 @@ try {
   assert(highlights.every(span => app.getComputedStyle(span).backgroundColor === 'rgb(252, 238, 244)'), 'Changed text has the wrong editor color');
   await click('#editor [data-action="close"]');
   await click('[data-action="notice-list"]');
-  assert(!query(item(photoEdit.id))?.classList.contains('unread') && query(item(textEdit.id))?.classList.contains('unread'), 'Opening one notice marked an unrelated notice read');
+  assert(query(item(editNotice.id)) && !query(item(editNotice.id)).classList.contains('unread'), 'Opening the notice did not mark it read');
   await click('#editor [data-action="close"]');
   mark('Recipient can open the modified post and mark only the selected pink notice as read');
 
@@ -102,8 +112,9 @@ try {
   await click('#editor [data-action="edit"]');
   const expandedText = '우리의 하루\n' + revisedText;
   change(query('#record-form [name="text"]'), expandedText, 'input');
-  await click('#editor [data-action="close"]');
+  await click('#record-form [data-action="complete-post-edit"]');
   await until(() => !query('#editor').open, 'Second editor did not finish saving');
+  assert((await edits(original.id)).length === 2, 'A new completion did not create its own notice');
   await click('.title-button[data-id="' + original.id + '"]');
   const colors = [...query('#editor .post-text').querySelectorAll('.post-edit-text')];
   assert(colors.map(span => span.textContent.trim()).join(',') === '우리의 하루,운동,공연', 'Edits from both sessions must remain highlighted');
@@ -120,7 +131,7 @@ try {
     repository.save('demo', 'demo-partner', 'post', { ...latest.data, text: 'Stale text' }, original.id, version)
   ]);
   assert(outcomes[0].status === 'fulfilled' && outcomes[1].status === 'rejected', 'The stale concurrent write was not rejected');
-  assert((await edits(original.id)).length === 5, 'A stale write generated a notice');
+  assert((await edits(original.id)).length === 2, 'The concurrent autosaves generated a notice');
   const previousDocument = frame.contentDocument;
   app.location.reload();
   await until(() => frame.contentDocument !== previousDocument

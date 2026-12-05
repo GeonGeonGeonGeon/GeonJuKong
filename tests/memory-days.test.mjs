@@ -68,6 +68,7 @@ test('individual diary cards keep every post, search results, detail actions and
       assert.match(editor.innerHTML, /<h2 id="dialog-title">일기 수정<\/h2>/);
       assert.doesNotMatch(editor.innerHTML, /type="submit"/);
       assert.match(editor.innerHTML, /수정하면 자동으로 저장돼요/);
+      assert.match(editor.innerHTML, /data-action="complete-post-edit">수정 완료/);
       await click({ action: 'close' });
     });
     await t.test('shared forms and other tabs retain their existing copy outside the diary tab', async () => {
@@ -161,16 +162,19 @@ test('individual diary cards keep every post, search results, detail actions and
       const textEdit = rows.get(partner.id);
       assert.equal(textEdit.author_id, 'demo-partner');
       assert.equal(textEdit.post_text_editor, 1);
+      const textCompleted = await repository.finishPostEdit('demo', 'demo-me', textEdit.id, textEdit.updated_at);
       const newPhoto = { ...partner.data.files[0], id: 'new-photo' };
-      const photoEdit = await repository.save('demo', 'demo-partner', 'post', { ...textEdit.data, files: [...textEdit.data.files, newPhoto] }, textEdit.id, textEdit.updated_at);
+      const photoEdit = await repository.save('demo', 'demo-partner', 'post', { ...textCompleted.data, files: [...textCompleted.data.files, newPhoto] }, textCompleted.id, textCompleted.updated_at);
       assert.equal(photoEdit.post_text_editor, 1);
       assert.equal(photoEdit.post_media_editor, 2);
       const edits = () => [...rows.values()].filter(row => row.kind === 'post_edit_notice' && row.parent_id === partner.id);
+      assert.equal(edits().length, 1);
+      await repository.finishPostEdit('demo', 'demo-partner', photoEdit.id, photoEdit.updated_at);
       const [textNotice, photoNotice] = edits();
       assert.equal(textNotice.author_id, 'demo-me');
       assert.equal(photoNotice.author_id, 'demo-partner');
       assert.equal(photoNotice.data.mediaAdded, true);
-      await repository.save('demo', 'demo-partner', 'post', photoEdit.data, photoEdit.id, photoEdit.updated_at);
+      await repository.finishPostEdit('demo', 'demo-partner', photoEdit.id, photoEdit.updated_at);
       assert.equal(edits().length, 2);
       await click({ action: 'refresh' });
       await click({ action: 'notice-list' });

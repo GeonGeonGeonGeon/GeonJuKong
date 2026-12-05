@@ -34,7 +34,7 @@ test('calendar thumbnails, ordered attachment editing, inline videos and feature
   };
   const { local } = await import('../src/storage.js');
   const originalLocal = { ...local };
-  Object.assign(local, { list: async () => [...rows.values()], put: async row => rows.set(row.id, row), file: async id => blobs.get(id), putFile: async (id, blob) => blobs.set(id, { id, blob }) });
+  Object.assign(local, { list: async () => [...rows.values()], put: async row => rows.set(row.id, row), file: async id => blobs.get(id), putFile: async (id, blob) => blobs.set(id, { id, blob }), removeFile: async id => blobs.delete(id) });
   local.putIfVersion = async (row, version, notice) => {
     const previous = rows.get(row.id);
     if ((previous.updated_at || previous.created_at) !== version) return false;
@@ -49,6 +49,7 @@ test('calendar thumbnails, ordered attachment editing, inline videos and feature
     for (let i = 0; i < 30 && !app.innerHTML.includes('calendar-grid'); i++) await new Promise(resolve => setTimeout(resolve, 1));
     assert.match(app.innerHTML, /calendar-preview[^>]*><img data-file="old-a"/);
     assert.doesNotMatch(app.innerHTML, /data-view="chat"/);
+    recordForm = { id: 'record-form', dataset: { kind: 'post', id: 'post', version: original.created_at }, values: { title: 'Edited day', text: 'Updated', date: today }, elements: { files: { files: [] } }, querySelector: () => error, reportValidity: () => true };
     await click({ action: 'edit', id: 'post' });
     assert.match(draft.innerHTML, /media-order[^>]*>1<\/span>/);
     assert.match(draft.innerHTML, /media-order[^>]*>2<\/span>/);
@@ -67,9 +68,15 @@ test('calendar thumbnails, ordered attachment editing, inline videos and feature
     choose([video]);
     assert.match(draft.innerHTML, /<video[^>]*controls playsinline/);
     assert.deepEqual(rows.get('post').data.files.map(file => file.id), ['old-a', 'old-b']);
-    const submit = { textContent: 'save', isConnected: true };
-    recordForm = { id: 'record-form', dataset: { kind: 'post', id: 'post', version: original.created_at }, values: { title: 'Edited day', text: 'Updated', date: today }, elements: { files: { files: [] } }, querySelector: selector => selector === '[type="submit"]' ? submit : error };
     await listeners.get('submit')({ target: recordForm, preventDefault() {} });
+    assert.equal(editor.open, true);
+    assert.equal([...rows.values()].filter(row => row.kind === 'post_edit_notice').length, 0);
+    await click({ action: 'close' });
+    assert.equal(editor.open, false);
+    assert.equal([...rows.values()].filter(row => row.kind === 'post_edit_notice').length, 0);
+    recordForm = { ...recordForm, dataset: { ...recordForm.dataset, version: rows.get('post').updated_at } };
+    await click({ action: 'edit', id: 'post' });
+    await click({ action: 'complete-post-edit' });
     assert.equal(error.textContent, '');
     assert.equal(editor.open, false);
     const updated = rows.get('post');

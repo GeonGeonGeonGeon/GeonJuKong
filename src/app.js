@@ -169,11 +169,26 @@ function beginRecordAutosave(row) {
 function scheduleRecordSave() {
   if (recordAutosave?.current() && !recordAutosave.form.hidden && !postDraftSession?.waiting) recordAutosave.queue.schedule();
 }
-async function finishRecordEdit() {
+async function finishRecordEdit(completePost = false) {
   const session = recordAutosave;
-  if (!session || !session.queue.dirty) return true;
+  if (!session || !completePost && !session.queue.dirty) return true;
   state.busy = true; session.form.inert = true;
-  try { return await session.queue.flush(); }
+  const errorBox = session.form.querySelector('.form-error');
+  if (errorBox) errorBox.textContent = '';
+  try {
+    if (!await session.queue.flush() || !session.current() || recordAutosave !== session) return false;
+    if (completePost) {
+      recordSaveSequence++;
+      const { id } = session.row;
+      const saved = await repository.finishPostEdit(state.mode, state.user, id, session.form.dataset.version);
+      if (!session.current() || recordAutosave !== session) return false;
+      if (saved) state.records = state.records.filter(row => row.id !== id).concat(saved);
+    }
+    return true;
+  } catch (error) {
+    if (errorBox) errorBox.textContent = error.message;
+    return false;
+  }
   finally { state.busy = false; session.form.inert = false; }
 }
 function stopRecordAutosave() { const job = recordAutosave?.queue.stop(); recordAutosave = null; return job; }
@@ -641,7 +656,9 @@ function openEditor(kind, row) {
     if (autosave) beginRecordAutosave(row);
     return;
   }
-  dialog(title, `${kind === 'post' ? postDraftPanel() : ''}<form id="record-form" data-kind="${kind}" data-id="${row?.id || ''}" data-version="${e(row?.updated_at || row?.created_at || '')}">${dateField}${titleField}<label>${diary ? '일기 내용' : '이야기'}<textarea name="text" rows="6" maxlength="10000" placeholder="${diary ? '오늘의 일기를 남겨 보세요…' : '오늘을 기억할 작은 이야기…'}" ${kind === 'comment' ? 'required' : ''}>${e(data.text || '')}</textarea></label>${kind === 'post' ? `<label class="file-input">${icon('photo')}사진·동영상 원본 추가<input type="file" name="files" accept="image/jpeg,image/png,image/webp,image/gif,image/heic,image/heif,image/avif,video/mp4,video/quicktime,video/webm,video/3gpp" multiple></label><div id="media-draft"></div><p id="file-summary" class="setting-hint">${data.files?.length ? `기존 파일 ${data.files.length}개 · 아래에서 순서와 첨부를 변경할 수 있어요. ` : ''}${state.mode === 'demo' ? '원본은 이 브라우저에 저장돼요. 브라우저 데이터를 지우면 삭제돼요.' : '원본을 공유 Drive 폴더에 보관해요. 전송 중 이 화면을 열어 두세요.'}</p>` : ''}${saveStatus}${formError}<div class="modal-actions"><button type="button" class="secondary" data-action="close">${autosave ? '닫기' : '취소'}</button>${autosave ? '' : `<button type="submit" class="primary">${diary ? '일기 저장' : row ? '수정 저장' : '기록하기'}</button>`}</div></form>`);
+  const completeHint = autosave ? '<p class="setting-hint">수정 완료를 누르면 상대방에게 알림이 가요.</p>' : '';
+  const saveButton = autosave ? '<button type="button" class="primary" data-action="complete-post-edit">수정 완료</button>' : `<button type="submit" class="primary">${diary ? '일기 저장' : row ? '수정 저장' : '기록하기'}</button>`;
+  dialog(title, `${kind === 'post' ? postDraftPanel() : ''}<form id="record-form" data-kind="${kind}" data-id="${row?.id || ''}" data-version="${e(row?.updated_at || row?.created_at || '')}">${dateField}${titleField}<label>${diary ? '일기 내용' : '이야기'}<textarea name="text" rows="6" maxlength="10000" placeholder="${diary ? '오늘의 일기를 남겨 보세요…' : '오늘을 기억할 작은 이야기…'}" ${kind === 'comment' ? 'required' : ''}>${e(data.text || '')}</textarea></label>${kind === 'post' ? `<label class="file-input">${icon('photo')}사진·동영상 원본 추가<input type="file" name="files" accept="image/jpeg,image/png,image/webp,image/gif,image/heic,image/heif,image/avif,video/mp4,video/quicktime,video/webm,video/3gpp" multiple></label><div id="media-draft"></div><p id="file-summary" class="setting-hint">${data.files?.length ? `기존 파일 ${data.files.length}개 · 아래에서 순서와 첨부를 변경할 수 있어요. ` : ''}${state.mode === 'demo' ? '원본은 이 브라우저에 저장돼요. 브라우저 데이터를 지우면 삭제돼요.' : '원본을 공유 Drive 폴더에 보관해요. 전송 중 이 화면을 열어 두세요.'}</p>` : ''}${saveStatus}${completeHint}${formError}<div class="modal-actions"><button type="button" class="secondary" data-action="close">${autosave ? '닫기' : '취소'}</button>${saveButton}</div></form>`);
   if (kind === 'post') { editorDraft = createMediaDraft(data.files || []); updateMediaDraft(); beginPostDraft(row); }
   if (autosave) beginRecordAutosave(row);
 }
@@ -791,6 +808,10 @@ document.addEventListener('click', async event => {
     if (state.busy) { toast('저장이 끝날 때까지 기다려 주세요.'); return; }
     if (action === 'draft-open') { if (!button.dataset.id || row?.kind === 'post' && canEdit(row)) openEditor('post', row); return; }
     if (action === 'retry-record-save') { await finishRecordEdit(); return; }
+    if (action === 'complete-post-edit') {
+      if (recordAutosave?.row.kind === 'post' && recordAutosave.form.reportValidity() && await finishRecordEdit(true)) closeDialog();
+      return;
+    }
     if (action === 'draft-restore') { await restorePostDraft(); return; }
     if (action === 'draft-discard') { await discardPostDraft(); return; }
     if (['profile-open', 'profile-edit'].includes(action) && areaStatus('profiles', '프로필')) { dialog('프로필', areaStatus('profiles', '프로필')); pendingProfile = { action, id: button.dataset.id }; return; }
@@ -1017,8 +1038,8 @@ document.addEventListener('visibilitychange', () => {
 async function submitForm(event, autosave = false) {
   const form=event.target; if(!['record-form','comment-form','search-form','couple-form','couple-setup-form','bucket-form','profile-form'].includes(form.id))return;
   event.preventDefault();
-  if (!autosave && recordAutosave?.form === form) { await finishRecordEdit(); return; }
   if(state.busy && !autosave)return;
+  if (!autosave && recordAutosave?.form === form) { await finishRecordEdit(); return; }
   if(form.id==='search-form'){state.filter=new FormData(form).get('search').trim();render();return;}
   const submit = autosave ? $('#record-save-status') : form.querySelector('[type="submit"]');
   const original = submit?.textContent;

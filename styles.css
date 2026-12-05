@@ -116,28 +116,52 @@ dialog::backdrop{touch-action:none}
 .event-target-label i{width:8px;height:8px;border-radius:50%;background:var(--event-color);flex:none}
 .event-target-option input:checked+.event-target-label{background:var(--event-background);border-color:var(--event-color);font-weight:600}
 
+#editor:has(>.event-create-form){width:min(400px,calc(100% - 28px));padding:22px}
+#editor:has(>.event-create-form)>.modal-heading{margin:0 0 17px;padding-bottom:14px;border-bottom:1px solid var(--line)}
+#editor:has(>.event-create-form)>.modal-heading h2{font-size:21px;font-weight:600;letter-spacing:-.04em}
+.event-create-form{display:grid;gap:13px}
+#record-form.event-create-form>label,.event-create-form .event-target-picker,.event-create-form .event-place-field{margin:0}
+#record-form.event-create-form>label,.event-create-form .event-target-picker legend,.event-place-caption{color:#695d51;font-size:12px;font-weight:600}
+#record-form.event-create-form>label input{min-height:44px;margin-top:6px;padding:8px 11px;border-color:var(--line);background:#fffcf8;font-size:16px}
+.event-create-form .event-target-picker{display:grid;grid-template-columns:.84fr 1fr 1fr;gap:5px}
+.event-create-form .event-target-picker legend{margin-bottom:6px}
+#record-form.event-create-form .event-target-option{position:relative;display:flex;margin:0}
+#record-form.event-create-form .event-target-option input{position:absolute;inset:0;width:100%;height:100%;opacity:0}
+.event-create-form .event-target-label{justify-content:center;min-height:44px;padding:4px 5px;background:#fffcf8;font-size:12px;text-align:center;white-space:normal;overflow-wrap:anywhere}
+.event-create-form .event-target-option input:focus-visible+.event-target-label{outline:2px solid var(--green);outline-offset:2px}
+.event-create-form .modal-actions{margin:3px 0 0;padding-top:12px;gap:8px}
+.event-create-form .modal-actions .primary{flex:1}
+.event-create-form .modal-actions button{min-height:44px}
+.event-create-form>.form-error:empty{display:none}
+.event-create-form>.form-error{margin:0}
 .event-place-field{min-width:0;margin:14px 0}
-.event-place-caption{display:block;margin-bottom:7px;color:var(--muted);font-size:11px}
-.event-place-card{display:block;width:100%;padding:0;overflow:hidden;border:1px solid var(--line);border-radius:12px;background:var(--white);text-align:left}
-.event-place-card:hover,.event-place-card[aria-expanded=true]{border-color:var(--muted)}
-.event-place-graphic{display:grid;min-height:68px;place-items:center;color:#405546;background-color:#e8ede4;background-image:linear-gradient(#dce4d9 1px,transparent 1px),linear-gradient(90deg,#dce4d9 1px,transparent 1px);background-size:16px 16px}
+.event-place-caption{display:block;margin-bottom:6px}
+.event-place-card{position:relative;border:1px solid var(--line);border-radius:9px;background:#fffcf8}
+.event-place-toggle{display:block;width:100%;padding:0;border-radius:inherit;text-align:start}
+.event-place-toggle:focus-visible,.event-place-link:focus-visible{outline:2px solid var(--green);outline-offset:2px}
+.event-place-graphic{display:grid;min-height:66px;place-items:center;border-radius:8px 8px 0 0;color:#4e6653;background-color:#e9eee4;background-image:linear-gradient(#dce4d8 1px,transparent 1px),linear-gradient(90deg,#dce4d8 1px,transparent 1px);background-size:16px 16px}
 .event-place-graphic .icon{width:28px;height:28px}
-.event-place-card-body{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:10px 12px}
-.event-place-card-body strong,.event-place-link,.event-place-options button{min-width:0;overflow-wrap:anywhere}
-.event-place-card-body>span{flex-shrink:0;color:var(--muted);font-size:11px}
-.event-place-panel{margin-top:8px;padding:10px;border:1px solid var(--line);border-radius:10px}
-#record-form .event-place-panel input{margin:0;min-height:44px;font-size:16px}
-.event-place-actions,.event-place-options{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin-top:8px}
+.event-place-card-body{display:flex;justify-content:space-between;align-items:center;gap:8px;min-height:44px;padding:9px 10px}
+.event-place-toggle-label{color:#695d51;font-size:12px}
+.event-place-card[data-has-map] .event-place-card-body{padding-inline-end:110px}
+.event-place-card[data-has-map] .event-place-toggle-label{display:none}
+.event-place-info,.event-place-address{display:block;min-width:0;overflow-wrap:anywhere}
+.event-place-address{margin-top:3px;color:#695d51;font-size:12px;line-height:1.45}
+.event-row .event-place-info{margin-top:6px}
+.event-row .event-place-info>strong{font-size:12px}
+.event-place-link{display:inline-flex;align-items:center;color:#345b49;font-size:12px;font-weight:600;line-height:1.4;min-height:44px}
+.event-place-open{position:absolute;inset:auto 10px 0 auto;white-space:nowrap}
+.event-place-panel{margin-top:8px;padding:10px;border:1px solid var(--line);border-radius:9px;background:#fffcf8}
+#record-form .event-place-panel textarea{width:100%;min-height:66px;margin:8px 0 0;font-size:16px}
+.event-place-actions,.event-place-options{display:flex;flex-wrap:wrap;align-items:center;gap:6px}
+.event-place-panel textarea+.event-place-actions,.event-place-options{margin-top:8px}
 .event-place-actions a{text-decoration:none}
-.event-place-hint{margin:8px 0 0;color:var(--muted);font-size:12px}
-.event-place-options>span{width:100%;color:var(--muted);font-size:11px}
-.event-place-panel button,.event-place-panel a,.event-place-preview summary{min-height:44px}
+.event-place-options>span{width:100%;color:#695d51;font-size:12px}
+.event-place-panel button,.event-place-panel a{min-height:44px}
+.event-place-options button{display:block;min-width:0;overflow-wrap:anywhere;text-align:start}
 .event-place-error{margin:8px 0 0;color:var(--danger);font-size:12px;overflow-wrap:anywhere}
-.event-place-link{display:inline-flex;align-items:center;gap:4px;color:var(--green);font-size:12px;line-height:1.4}
-.event-place-link .icon{width:14px;height:14px;flex:none}
-.event-place-preview summary{padding:10px 0;color:var(--green);cursor:pointer}
-.event-place-preview iframe{display:block;width:100%;height:218px;border:1px solid var(--line);border-radius:10px}
 .event-place-field [hidden]{display:none}
+@media(max-width:360px){#editor:has(>.event-create-form){padding:17px}}
 
 .calendar-layout,.calendar-layout>*,.calendar-week,.calendar-grid,.calendar-day{min-width:0}
 .calendar-day{width:100%}

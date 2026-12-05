@@ -117,11 +117,7 @@ API 연결 권한은 `openid`, `email`, `profile`, `calendar.events`, `drive.fil
 
 #### 약속 장소 지도 연동
 
-장소 카드에서 네이버지도, 카카오맵, Google 지도를 열 수 있습니다. 지도에서 원하는 장소의 **공유 링크**를 복사해 카드에 붙여 넣고 **이 장소 선택**을 누르세요. 저장한 링크는 일정 목록과 장소 카드에서 해당 지도 서비스로 열립니다. 링크 열기에는 API 키가 필요 없습니다. [네이버지도 장소 공유](https://help.naver.com/service/5637/contents/18766?osType=PC) · [카카오맵 지도 링크](https://apis.map.kakao.com/web/guide/)
-
-장소 이름이나 주소를 카드 안에서 Google 지도로 미리 보려면 결제가 설정된 Google Cloud 프로젝트에서 Maps Embed API를 사용 설정하고, 해당 API로 제한한 브라우저 키를 `config.js`의 `googleMapsEmbedKey`에 입력하세요. 웹 배포 시 키의 웹사이트 제한에 실제 앱 주소를 등록하세요. [Maps Embed API 설정](https://developers.google.com/maps/documentation/embed/quickstart)
-
-`maps.app.goo.gl` 같은 짧은 공유 링크는 **Google 지도 열기**로 확인할 수 있습니다. Google 지도에서 복사한 `https://www.google.com/maps/embed?pb=…` 형태의 삽입용 URL은 앱에 키를 설정하지 않아도 카드에서 미리 볼 수 있습니다.
+약속 추가 화면의 장소 카드에서 **네이버지도에서 검색**을 누르세요. 선택한 장소의 이름·주소·링크가 담긴 공유 문구를 통째로 붙여 넣고 **이 장소 선택**을 누르면, 장소 카드와 일정 목록에 이름과 주소가 표시됩니다. **네이버지도 열기**를 누르면 저장한 장소 링크로 이동합니다. 장소 이름만 넣으면 네이버지도에서 그 이름을 검색합니다. 이 연결에는 API 키가 필요 없습니다. [네이버지도 장소 공유](https://help.naver.com/service/5637/contents/18766?osType=PC)
 
 ### 4. 공유 Google Drive
 

@@ -1,4 +1,4 @@
-import { dateKey, googleEvent, nextDay, safeFileType } from './core.js';
+import { dateKey, daysBetween, googleEvent, nextDay, safeFileType, shiftDate } from './core.js';
 import { native } from './platform.js';
 const config = window.APP_CONFIG;
 let token = '', expires = 0;
@@ -154,7 +154,24 @@ export const google = {
   async event(id) {
     return googleEvent(await api(`${eventPath()}/${encodeURIComponent(id)}`));
   },
-  async saveEvent(data, id) {
+  async saveEvent(data, id, previous) {
+    const payload = { summary: data.title, location: data.location, extendedProperties: { shared: { geonjukongTarget: data.target || 'shared' } } };
+    const send = () => api(`${eventPath()}${id ? `/${encodeURIComponent(id)}` : ''}`, { method: id ? 'PATCH' : 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
+    if (previous) {
+      if (data.date !== previous.date) {
+        const days = daysBetween(previous.date, data.date);
+        const move = value => {
+          if (value?.date) return { ...value, date: shiftDate(value.date, days) };
+          if (!value?.dateTime) throw new Error('일정을 다시 불러온 뒤 날짜를 변경해 주세요.');
+          const date = new Date(value.dateTime);
+          date.setDate(date.getDate() + days);
+          return { ...value, dateTime: date.toISOString() };
+        };
+        payload.start = move(previous.start);
+        payload.end = move(previous.end);
+      }
+      return send();
+    }
     let start, end;
     if (data.time) {
       const begin = new Date(`${data.date}T${data.time}:00`);
@@ -162,7 +179,8 @@ export const google = {
       if (finish <= begin) throw new Error('종료 시간은 시작 시간보다 뒤여야 합니다.');
       start = { dateTime: begin.toISOString() }; end = { dateTime: finish.toISOString() };
     } else { start = { date: data.date }; end = { date: data.endDate ? nextDay(data.endDate) : nextDay(data.date) }; if (end.date <= data.date) throw new Error('종료 날짜를 확인해 주세요.'); }
-    return api(`${eventPath()}${id ? `/${encodeURIComponent(id)}` : ''}`, { method: id ? 'PATCH' : 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ summary: data.title, description: data.text || '', location: data.location, start, end, extendedProperties: { shared: { geonjukongTarget: data.target || 'shared' } } }) });
+    Object.assign(payload, { description: data.text || '', start, end });
+    return send();
   },
   async deleteEvent(id) { await api(`${eventPath()}/${encodeURIComponent(id)}`, { method: 'DELETE' }); },
   async pickFolder() {

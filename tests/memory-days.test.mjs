@@ -157,7 +157,7 @@ test('individual diary cards keep every post, search results, detail actions and
     await t.test('both people can edit an ordinary post, with independent attribution and notices', async () => {
       await click({ action: 'edit', id: partner.id });
       assert.match(editor.innerHTML, /data-kind="post"/);
-      assert.equal(await submit(partner, { title: 'Our evening walk', date: partner.data.date, text: 'We walked together' }), '');
+      assert.equal(await submit(partner, { title: 'Our evening walk', date: partner.data.date, text: 'Evening <산책> walk\n☀️' }), '');
       const textEdit = rows.get(partner.id);
       assert.equal(textEdit.author_id, 'demo-partner');
       assert.equal(textEdit.post_text_editor, 1);
@@ -179,7 +179,7 @@ test('individual diary cards keep every post, search results, detail actions and
       await click({ action: 'notice-open', id: photoNotice.id });
       assert.match(editor.innerHTML, /post-edit-slot-1">글 수정 · 나 &lt;우리&gt;/);
       assert.match(editor.innerHTML, /post-edit-slot-2">첨부 수정 · 짝꿍/);
-      assert.match(editor.innerHTML, /We walked together/);
+      assert.ok(editor.innerHTML.includes('<p class="post-text">Evening <span class="post-edit-text post-edit-slot-1">&lt;산책&gt; </span>walk<span class="post-edit-text post-edit-slot-1">\n☀️</span></p>'));
       await click({ action: 'notice-list' });
       assert.ok(editor.innerHTML.includes(`class="notification-item post-edit-slot-2" data-action="notice-open" data-id="${photoNotice.id}"`));
       await click({ action: 'close' });
@@ -191,6 +191,46 @@ test('individual diary cards keep every post, search results, detail actions and
       await listeners.get('change')({ target: { id: 'demo-person', value: 'demo-me' } });
       await click({ action: 'delete', id: partner.id }); assert.ok(rows.has(partner.id)); assert.match(toast.textContent, /작성자만/);
       await assert.rejects(repository.remove('demo', 'demo-me', partner), /작성자만/);
+    });
+    await t.test('title-only edits leave the body plain or keep the actual body editor color', async () => {
+      const legacy = rows.get('only-partner');
+      legacy.post_text_editor = 2;
+      await click({ action: 'open-post', id: legacy.id });
+      assert.ok(editor.innerHTML.includes('<p class="post-text">Only one perspective</p>'));
+      await click({ action: 'close' });
+      assert.equal(await submit(legacy, { ...legacy.data, title: 'Renamed diary' }), '');
+      await click({ action: 'open-post', id: legacy.id });
+      assert.ok(editor.innerHTML.includes('<p class="post-text">Only one perspective</p>'));
+      await click({ action: 'close' });
+
+      await listeners.get('change')({ target: { id: 'demo-person', value: 'demo-partner' } });
+      const updated = rows.get(partner.id);
+      const { title, date, text } = updated.data;
+      assert.equal(await submit(updated, { title: `${title}!`, date, text }), '');
+      await click({ action: 'open-post', id: updated.id });
+      assert.ok(editor.innerHTML.includes('<span class="post-edit-text post-edit-slot-1">&lt;산책&gt; </span>'));
+      await click({ action: 'close' });
+      await listeners.get('change')({ target: { id: 'demo-person', value: 'demo-me' } });
+    });
+    await t.test('separate edits preserve surviving highlights for each editor', async () => {
+      const original = post('edit-colors', 'demo-me', '2026-11-09', '처음\n가운데\n끝');
+      rows.set(original.id, original);
+      await click({ action: 'refresh' });
+      const span = (slot, text) => `<span class="post-edit-text post-edit-slot-${slot}">${text}</span>`;
+      const edit = async (text, body) => {
+        await click({ action: 'edit', id: original.id });
+        assert.equal(await submit(rows.get(original.id), { title: original.data.title, date: original.data.date, text }), '');
+        await click({ action: 'open-post', id: original.id });
+        assert.ok(editor.innerHTML.includes(`<p class="post-text">${body}</p>`));
+        await click({ action: 'close' });
+      };
+      await edit('아침\n가운데\n끝', `${span(1, '아침')}\n가운데\n끝`);
+      await edit('아침\n가운데\n저녁', `${span(1, '아침')}\n가운데\n${span(1, '저녁')}`);
+      await listeners.get('change')({ target: { id: 'demo-person', value: 'demo-partner' } });
+      await edit('아침\n낮\n저녁', `${span(1, '아침')}\n${span(2, '낮')}\n${span(1, '저녁')}`);
+      await edit('아침\n낮\n밤', `${span(1, '아침')}\n${span(2, '낮')}\n${span(2, '밤')}`);
+      await edit('낮\n밤', `${span(2, '낮')}\n${span(2, '밤')}`);
+      await listeners.get('change')({ target: { id: 'demo-person', value: 'demo-me' } });
     });
     await t.test('older board posts also support editing with author-only deletion and immutable space', async () => {
       await click({ action: 'open-post', id: board.id }); assert.match(editor.innerHTML, /data-action="edit"/); assert.doesNotMatch(editor.innerHTML, /data-action="delete"/);

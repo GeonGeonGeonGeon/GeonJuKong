@@ -1,4 +1,4 @@
-import { dateKey, monthGrid, escapeHtml as e, validateRecord, safeFileType, eventOnDate, googleEvent, sortRecords, coupleEvents, coupleDaySummary, koreaHolidays, HOLIDAY_YEARS } from './core.js';
+import { dateKey, daysBetween, shiftDate, monthGrid, escapeHtml as e, validateRecord, safeFileType, eventOnDate, googleEvent, sortRecords, coupleEvents, coupleDaySummary, koreaHolidays, HOLIDAY_YEARS } from './core.js';
 import { createThumbnail, previewFile, recordPreviewDownload, recordPreviewCacheHit, previewMeasurements } from './media.js';
 import { local } from './storage.js';
 import { auth, configured, repository } from './backend.js';
@@ -9,6 +9,7 @@ import { createProfiles } from './profiles.js';
 import { createMediaDraft, selectedMediaFile } from './editor-media.js';
 import { createPostDraft, readPostDraft } from './post-drafts.js';
 import { createRecordAutosave } from './record-autosave.js';
+import { renderPostText, updatePostTextEdit } from './post-text-edits.js';
 import { lockPage, unlockPage, installDialogDismissal, focusReplyInput } from './dialog-behavior.js';
 import { installGalleryDrag } from './gallery.js';
 import { installCalendarSwipe } from './calendar-swipe.js';
@@ -146,7 +147,7 @@ let recordSaveSequence = 0;
 function beginRecordAutosave(row) {
   const form = $('#record-form');
   if (!row || !form || !['post', 'event'].includes(row.kind)) return;
-  const session = { form, current: sessionCurrent() };
+  const session = { form, row, original: row, current: sessionCurrent() };
   session.queue = createRecordAutosave({
     save: () => {
       if (!session.current() || recordAutosave !== session) throw new Error('계정이나 수정 화면이 바뀌어 저장을 중단했어요.');
@@ -627,21 +628,21 @@ function openEditor(kind, row) {
   const titleField = event || kind === 'post' ? `<label>${diary ? '일기 제목' : '제목'}<input name="title" value="${e(data.title || '')}" maxlength="120" placeholder="${event ? '약속 이름' : diary ? '어떤 하루였나요?' : '어떤 순간인가요?'}" required></label>` : '';
   const eventFields = event ? `${eventTargetPicker(data)}${eventPlaceField(data.location, icon('pin'))}` : '';
   const formError = '<p id="form-error" class="form-error" role="alert"></p>';
-  if (event && !row) {
-    dialog('우리의 약속', `<form id="record-form" class="event-create-form" data-kind="event" data-id="">
-      ${dateField}${titleField}${eventFields}${formError}
-      <div class="modal-actions"><button type="button" class="secondary" data-action="close">취소</button><button type="submit" class="primary">약속 추가</button></div>
+  const saveStatus = autosave ? '<p id="record-save-status" class="setting-hint" role="status" aria-live="polite">수정하면 자동으로 저장돼요.</p><button type="button" class="secondary" data-action="retry-record-save" hidden>다시 시도</button>' : '';
+  if (event) {
+    const actions = row
+      ? `<button class="text-button danger" type="button" data-action="delete-event" data-id="${e(row.id)}">일정 삭제</button><button type="button" class="primary" data-action="close">닫기</button>`
+      : '<button type="button" class="secondary" data-action="close">취소</button><button type="submit" class="primary">약속 추가</button>';
+    dialog(row ? title : '우리의 약속', `<form id="record-form" class="event-form" data-kind="event" data-id="${e(row?.id)}">
+      ${dateField}${titleField}${eventFields}${saveStatus}${formError}
+      <div class="modal-actions">${actions}</div>
     </form>`);
     bindEventPlaceField($('#record-form'), scheduleRecordSave);
+    if (autosave) beginRecordAutosave(row);
     return;
   }
-  const end = data.end?.dateTime ? new Date(data.end.dateTime) : null;
-  const endDate = data.end?.date ? new Date(`${data.end.date}T12:00:00`) : null;
-  if (endDate) endDate.setDate(endDate.getDate() - 1);
-  const eventTiming = event ? `<div class="form-row"><label>시작 시간 <span class="optional">비우면 하루 종일</span><input name="time" type="time" value="${e(data.time || '')}"></label><label>종료 날짜<input name="endDate" type="date" value="${e(end ? dateKey(end) : endDate ? dateKey(endDate) : data.endDate || data.date)}"></label><label>종료 시간<input name="endTime" type="time" value="${e(end ? `${String(end.getHours()).padStart(2,'0')}:${String(end.getMinutes()).padStart(2,'0')}` : data.endTime || '')}"></label></div>` : '';
-  dialog(title, `${kind === 'post' ? postDraftPanel() : ''}<form id="record-form" data-kind="${kind}" data-id="${row?.id || ''}" data-version="${e(row?.updated_at || row?.created_at || '')}">${dateField}${titleField}${eventFields}${eventTiming}<label>${kind === 'event' ? '메모' : diary ? '일기 내용' : '이야기'}<textarea name="text" rows="${kind === 'event' ? 3 : 6}" maxlength="10000" placeholder="${diary ? '오늘의 일기를 남겨 보세요…' : '오늘을 기억할 작은 이야기…'}" ${kind === 'comment' ? 'required' : ''}>${e(data.text || '')}</textarea></label>${kind === 'post' ? `<label class="file-input">${icon('photo')}사진·동영상 원본 추가<input type="file" name="files" accept="image/jpeg,image/png,image/webp,image/gif,image/heic,image/heif,image/avif,video/mp4,video/quicktime,video/webm,video/3gpp" multiple></label><div id="media-draft"></div><p id="file-summary" class="setting-hint">${data.files?.length ? `기존 파일 ${data.files.length}개 · 아래에서 순서와 첨부를 변경할 수 있어요. ` : ''}${state.mode === 'demo' ? '원본은 이 브라우저에 저장돼요. 브라우저 데이터를 지우면 삭제돼요.' : '원본을 공유 Drive 폴더에 보관해요. 전송 중 이 화면을 열어 두세요.'}</p>` : ''}${autosave ? '<p id="record-save-status" class="setting-hint" role="status" aria-live="polite">수정하면 자동으로 저장돼요.</p><button type="button" class="secondary" data-action="retry-record-save" hidden>다시 시도</button>' : ''}${formError}<div class="modal-actions">${event ? `<button class="text-button danger" type="button" data-action="delete-event" data-id="${row.id}">일정 삭제</button>` : ''}<button type="button" class="secondary" data-action="close">${autosave ? '닫기' : '취소'}</button>${autosave ? '' : `<button type="submit" class="primary">${diary ? '일기 저장' : row ? '수정 저장' : '기록하기'}</button>`}</div></form>`);
+  dialog(title, `${kind === 'post' ? postDraftPanel() : ''}<form id="record-form" data-kind="${kind}" data-id="${row?.id || ''}" data-version="${e(row?.updated_at || row?.created_at || '')}">${dateField}${titleField}<label>${diary ? '일기 내용' : '이야기'}<textarea name="text" rows="6" maxlength="10000" placeholder="${diary ? '오늘의 일기를 남겨 보세요…' : '오늘을 기억할 작은 이야기…'}" ${kind === 'comment' ? 'required' : ''}>${e(data.text || '')}</textarea></label>${kind === 'post' ? `<label class="file-input">${icon('photo')}사진·동영상 원본 추가<input type="file" name="files" accept="image/jpeg,image/png,image/webp,image/gif,image/heic,image/heif,image/avif,video/mp4,video/quicktime,video/webm,video/3gpp" multiple></label><div id="media-draft"></div><p id="file-summary" class="setting-hint">${data.files?.length ? `기존 파일 ${data.files.length}개 · 아래에서 순서와 첨부를 변경할 수 있어요. ` : ''}${state.mode === 'demo' ? '원본은 이 브라우저에 저장돼요. 브라우저 데이터를 지우면 삭제돼요.' : '원본을 공유 Drive 폴더에 보관해요. 전송 중 이 화면을 열어 두세요.'}</p>` : ''}${saveStatus}${formError}<div class="modal-actions"><button type="button" class="secondary" data-action="close">${autosave ? '닫기' : '취소'}</button>${autosave ? '' : `<button type="submit" class="primary">${diary ? '일기 저장' : row ? '수정 저장' : '기록하기'}</button>`}</div></form>`);
   if (kind === 'post') { editorDraft = createMediaDraft(data.files || []); updateMediaDraft(); beginPostDraft(row); }
-  if (event) bindEventPlaceField($('#record-form'), scheduleRecordSave);
   if (autosave) beginRecordAutosave(row);
 }
 function openPost(row, scroll = 0, commentsOnly = postCommentsOnly) {
@@ -655,7 +656,7 @@ function openPost(row, scroll = 0, commentsOnly = postCommentsOnly) {
 
   const textEdit = postEditBadge(row.post_text_editor, '글 수정');
   const mediaEdit = postEditBadge(row.post_media_editor, '첨부 수정');
-  dialog(e(postTitle(row)), `<article class="post-detail"><div class="byline">${avatar(row.author_id,true)}<span>${e(nameOf(row.author_id))} · ${formatDate(row.data.date)}</span></div><p class="record-times">작성 ${e(new Date(row.created_at).toLocaleString('ko-KR'))}${row.updated_at && row.updated_at !== row.created_at ? ` · 수정 ${e(new Date(row.updated_at).toLocaleString('ko-KR'))}` : ''}</p>${textEdit ? `<div class="post-edit-badges">${textEdit}</div>` : ''}<p class="post-text${textEdit ? ` post-edit-slot-${row.post_text_editor}` : ''}">${e(row.data.text || '')}</p>${mediaEdit ? `<div class="post-edit-badges">${mediaEdit}</div>` : ''}${row.data.files?.length ? `<div class="attachment-gallery"><div class="attachments" aria-label="첨부 파일" tabindex="0">${(row.data.files || []).map((file, index) => `<div class="attachment" role="group" aria-label="${index + 1} / ${row.data.files.length}">${file.type.startsWith('video/') ? videoPreview(file) : file.source === 'local' ? localPhoto(file, file.name) : drivePhoto(file,file.name,true)}<button class="secondary" data-action="open-file" data-id="${e(file.id)}" data-source="${file.source}">${icon('download')}원본 열기</button></div>`).join('')}</div>${row.data.files?.length > 1 ? `<div class="attachment-navigation"><button type="button" class="icon-button" data-action="attachment-prev" aria-label="이전 사진 또는 동영상" disabled>${icon('left')}</button><span class="attachment-position" aria-live="polite">1 / ${row.data.files.length}</span><button type="button" class="icon-button" data-action="attachment-next" aria-label="다음 사진 또는 동영상">${icon('right')}</button></div>` : ''}</div>` : ''}${canEdit(row) ? `<div class="post-tools"><button class="text-button" data-action="edit" data-id="${row.id}">${state.view === 'memories' ? '일기 수정' : '게시글 수정'}</button>${row.author_id === state.user ? `<button class="text-button danger" data-action="delete" data-id="${row.id}">${state.view === 'memories' ? '일기 삭제' : '삭제'}</button>` : ''}</div>` : ''}<div class="divider"></div>${commentSection(row)}</article>`); $('#editor').scrollTop = scroll; hydrateMedia();
+  dialog(e(postTitle(row)), `<article class="post-detail"><div class="byline">${avatar(row.author_id,true)}<span>${e(nameOf(row.author_id))} · ${formatDate(row.data.date)}</span></div><p class="record-times">작성 ${e(new Date(row.created_at).toLocaleString('ko-KR'))}${row.updated_at && row.updated_at !== row.created_at ? ` · 수정 ${e(new Date(row.updated_at).toLocaleString('ko-KR'))}` : ''}</p>${textEdit ? `<div class="post-edit-badges">${textEdit}</div>` : ''}<p class="post-text">${renderPostText(row)}</p>${mediaEdit ? `<div class="post-edit-badges">${mediaEdit}</div>` : ''}${row.data.files?.length ? `<div class="attachment-gallery"><div class="attachments" aria-label="첨부 파일" tabindex="0">${(row.data.files || []).map((file, index) => `<div class="attachment" role="group" aria-label="${index + 1} / ${row.data.files.length}">${file.type.startsWith('video/') ? videoPreview(file) : file.source === 'local' ? localPhoto(file, file.name) : drivePhoto(file,file.name,true)}<button class="secondary" data-action="open-file" data-id="${e(file.id)}" data-source="${file.source}">${icon('download')}원본 열기</button></div>`).join('')}</div>${row.data.files?.length > 1 ? `<div class="attachment-navigation"><button type="button" class="icon-button" data-action="attachment-prev" aria-label="이전 사진 또는 동영상" disabled>${icon('left')}</button><span class="attachment-position" aria-live="polite">1 / ${row.data.files.length}</span><button type="button" class="icon-button" data-action="attachment-next" aria-label="다음 사진 또는 동영상">${icon('right')}</button></div>` : ''}</div>` : ''}${canEdit(row) ? `<div class="post-tools"><button class="text-button" data-action="edit" data-id="${row.id}">${state.view === 'memories' ? '일기 수정' : '게시글 수정'}</button>${row.author_id === state.user ? `<button class="text-button danger" data-action="delete" data-id="${row.id}">${state.view === 'memories' ? '일기 삭제' : '삭제'}</button>` : ''}</div>` : ''}<div class="divider"></div>${commentSection(row)}</article>`); $('#editor').scrollTop = scroll; hydrateMedia();
 }
 function commentSection(row) {
   return `<h3>둘이 나누는 이야기 <span class="muted">${records('comment').filter(c => c.data.postId === row.id).length}</span></h3><div class="comments">${commentList(row)}</div>${state.replyTo ? '' : commentForm(row)}`;
@@ -1055,7 +1056,7 @@ async function submitForm(event, autosave = false) {
       const kind = form.dataset.kind;
       const data = Object.fromEntries(new FormData(form));
       delete data.files;
-      if (kind === 'event' && !form.dataset.id) {
+      if (kind === 'event') {
         delete data.time;
         delete data.endDate;
         delete data.endTime;
@@ -1063,8 +1064,16 @@ async function submitForm(event, autosave = false) {
       }
       validateRecord(kind, data);
       let noticeQueueError = '';
-      const old=state.records.find(r=>r.id===form.dataset.id); if(old) Object.assign(data,{...old.data,...data});
+      const old = autosave && kind === 'post' ? recordAutosave.row : state.records.find(record => record.id === form.dataset.id && record.kind === kind);
+      if (old) {
+        const previous = old.data;
+        Object.assign(data, { ...previous, ...data });
+        if (kind === 'event' && previous.endDate && data.date !== previous.date) {
+          data.endDate = shiftDate(previous.endDate, daysBetween(previous.date, data.date));
+        }
+      }
       if(kind === 'post') {
+        updatePostTextEdit(data, old, autosave ? recordAutosave.original : undefined);
         data.files=[];
         const entries=editorDraft ? editorDraft.entries() : [...(old?.data.files||[]).map(metadata=>({metadata})), ...[...form.elements.files.files].map(file=>({file,key:`${file.name}:${file.size}:${file.lastModified}`}))];
         const files=entries.filter(entry=>entry.file).map(entry=>entry.file); files.forEach(safeFileType);
@@ -1096,7 +1105,10 @@ async function submitForm(event, autosave = false) {
       let saved;
       checkEditor();
       if(kind==='event' && state.mode==='live') {
-        const event = await google.saveEvent(data,form.dataset.id || undefined);
+        const id = form.dataset.id || undefined;
+        const previous = id ? (autosave ? recordAutosave.row : state.events.find(row => row.id === id))?.data : undefined;
+        if (id && !previous) throw new Error('수정할 약속을 다시 불러와 주세요.');
+        const event = await google.saveEvent(data, id, previous);
         if (autosave) saved = googleEvent(event);
         if (!form.dataset.id) {
           try {
@@ -1110,6 +1122,7 @@ async function submitForm(event, autosave = false) {
         if (!current() || recordAutosave?.form !== form) throw new Error('수정 화면이 바뀌어 자동 저장을 중단했어요.');
         if (!saved) throw new Error('저장 결과를 확인하지 못했어요. 다시 시도해 주세요.');
         form.dataset.version = saved.updated_at || saved.created_at || '';
+        recordAutosave.row = saved;
         if (kind === 'event' && mode === 'live') {
           state.events = state.events.filter(row => row.id !== saved.id).concat(saved);
           state.upcomingEvents = state.upcomingEvents.filter(row => row.id !== saved.id).concat(saved);

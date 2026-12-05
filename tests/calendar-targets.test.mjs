@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { dateKey, googleEvent, validateRecord } from '../src/core.js';
+import { dateKey, googleEvent, nextDay, validateRecord } from '../src/core.js';
 
 const naverLink = 'https://naver.me/example';
 const naverShare = `[네이버지도]\n숲길 카페\n서울 성동구 예시로 12\n${naverLink}`;
@@ -42,10 +42,11 @@ test('일정 대상은 프로필 이름으로 선택하고 저장·수정·계�
     await click({ action: 'day', date: dateKey() });
     await click({ action: 'day', date: dateKey() });
     assert.match(editor.innerHTML, /<h2 id="dialog-title">약속 수정<\/h2>/);
-    assert.match(editor.innerHTML, /name="time" type="time" value="15:00"/);
+    assert.match(editor.innerHTML, /class="event-form"/);
+    assert.doesNotMatch(editor.innerHTML, /name="(?:time|endDate|endTime|text)"/);
     await click({ action: 'close' });
     await click({ action: 'new', kind: 'event' });
-    assert.match(editor.innerHTML, /class="event-create-form"[^>]*>[\s\S]*name="date"[\s\S]*name="title"[\s\S]*name="target"[\s\S]*class="event-place-card"[\s\S]*class="modal-actions"/);
+    assert.match(editor.innerHTML, /class="event-form"[^>]*>[\s\S]*name="date"[\s\S]*name="title"[\s\S]*name="target"[\s\S]*class="event-place-card"[\s\S]*class="modal-actions"/);
     assert.match(editor.innerHTML, /name="target" value="shared" checked/);
     assert.match(editor.innerHTML, /name="target" value="member-1"/);
     assert.match(editor.innerHTML, /name="target" value="member-2"/);
@@ -96,8 +97,10 @@ test('일정 대상은 프로필 이름으로 선택하고 저장·수정·계�
     await click({ action: 'edit-event', id: 'legacy' });
     assert.match(editor.innerHTML, /<h2 id="dialog-title">약속 수정<\/h2>/);
     assert.match(editor.innerHTML, /name="target" value="shared" checked/);
-    assert.match(editor.innerHTML, /name="time" type="time" value="15:00"/);
-    assert.match(editor.innerHTML, /기존 메모/);
+    assert.doesNotMatch(editor.innerHTML, /name="(?:time|endDate|endTime|text)"|기존 메모/);
+    await submit('shared', 'legacy', { date: nextDay(dateKey()), time: '00:00', text: '' });
+    assert.equal(rows.get('legacy').data.time, '15:00');
+    assert.equal(rows.get('legacy').data.text, '기존 메모');
     values.set('geonjukong-demo-profiles', JSON.stringify([{ user_id: 'demo-me', data: { name: '새 이름' } }]));
     await click({ action: 'refresh' });
     assert.match(app.innerHTML, /새 이름 일정/);
@@ -129,6 +132,25 @@ test('Google 일정 대상은 공유 속성으로 왕복하며 기존 일정은 
     }
     assert.equal(googleEvent({ start, end }).data.target, 'shared');
     assert.equal(googleEvent({ start, end, extendedProperties: { shared: { geonjukongTarget: 'unknown' } } }).data.target, 'shared');
+    let payload;
+    globalThis.fetch = async (url, options) => {
+      assert.equal(options.method, 'PATCH');
+      payload = JSON.parse(options.body);
+      return Response.json({ id: 'event', ...payload });
+    };
+    const timedStart = { dateTime: new Date(2026, 10, 7, 9, 15, 45).toISOString() };
+    const timedEnd = { dateTime: new Date(2026, 10, 8, 10, 15, 45).toISOString() };
+    const previous = googleEvent({ start: timedStart, end: timedEnd, description: '기존 메모' }).data;
+    await google.saveEvent({ title: '제목 수정', date: previous.date, location: naverLink }, 'event', previous);
+    assert.equal(payload.location, naverLink);
+    for (const key of ['start', 'end', 'description']) assert.ok(!(key in payload));
+    await google.saveEvent({ title: '날짜 수정', date: '2026-11-09' }, 'event', previous);
+    assert.deepEqual(payload.start, { dateTime: new Date(2026, 10, 9, 9, 15, 45).toISOString() });
+    assert.deepEqual(payload.end, { dateTime: new Date(2026, 10, 10, 10, 15, 45).toISOString() });
+    assert.ok(!('description' in payload));
+    await google.saveEvent({ title: '종일 일정 수정', date: '2026-11-09' }, 'event', googleEvent({ start, end: { date: '2026-11-10' } }).data);
+    assert.deepEqual(payload.start, { date: '2026-11-09' });
+    assert.deepEqual(payload.end, { date: '2026-11-12' });
   } finally { google.disconnect(); globalThis.fetch = originalFetch; }
 });
 

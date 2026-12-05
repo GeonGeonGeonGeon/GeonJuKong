@@ -43,7 +43,7 @@ try {
   await click('[data-action="new"][data-kind="post"]');
   await until(() => query('#record-form [name="title"]'), 'New post editor missing');
   change(query('#record-form [name="title"]'), title, 'input');
-  change(query('#record-form [name="text"]'), 'Original text', 'input');
+  change(query('#record-form [name="text"]'), '아침에 산책했어요\n저녁에 영화 봤어요', 'input');
   await click('#record-form button[type="submit"]');
   const original = await until(post, 'Original post was not saved');
   assert(original.author_id === 'demo-me', 'Unexpected original author');
@@ -54,9 +54,12 @@ try {
   assert(!query('#editor [data-action="delete"]'), 'Other author can delete the post');
   await click('#editor [data-action="edit"]');
   const text = await until(() => query('#record-form [name="text"]'), 'Shared edit form missing');
-  change(text, 'Edited by the partner', 'input');
+  change(text, '아침에 운동했어요\n저녁에 영화 봤어요', 'input');
   const textEdit = await until(async () => (await edits(original.id)).find(row => row.data.textChanged), 'Partner text edit notice not committed');
   assert(textEdit.author_id === 'demo-partner' && textEdit.data.editorSlot === 2, 'Wrong text edit attribution');
+  const revisedText = '아침에 운동했어요\n저녁에 공연 봤어요';
+  change(text, revisedText, 'input');
+  await until(async () => (await post())?.data.text === revisedText, 'Second autosave not committed');
   mark('Other account can edit the post and create a text edit notice through IndexedDB');
 
   const fileInput = query('#record-form [name="files"]');
@@ -83,21 +86,41 @@ try {
   await click(item(photoEdit.id));
   const pink = await until(() => query(detail(2)), 'Pink editor label missing');
   assert(app.getComputedStyle(pink).backgroundColor === 'rgb(252, 238, 244)', 'Wrong pink color');
-  assert(query('#editor .post-text')?.textContent === 'Edited by the partner', 'Notice opened the wrong post');
+  const body = query('#editor .post-text');
+  assert(body?.textContent === revisedText, 'Notice opened the wrong post');
+  assert(app.getComputedStyle(body).backgroundColor === 'rgba(0, 0, 0, 0)', 'Unchanged body has a background');
+  const highlights = [...body.querySelectorAll('.post-edit-text')];
+  assert(highlights.map(span => span.textContent).join(',') === '운동,공연', 'Only changes from both autosaves should be highlighted');
+  assert(highlights.every(span => app.getComputedStyle(span).backgroundColor === 'rgb(252, 238, 244)'), 'Changed text has the wrong editor color');
   await click('#editor [data-action="close"]');
   await click('[data-action="notice-list"]');
   assert(!query(item(photoEdit.id))?.classList.contains('unread') && query(item(textEdit.id))?.classList.contains('unread'), 'Opening one notice marked an unrelated notice read');
   await click('#editor [data-action="close"]');
   mark('Recipient can open the modified post and mark only the selected pink notice as read');
 
+  await click('.title-button[data-id="' + original.id + '"]');
+  await click('#editor [data-action="edit"]');
+  const expandedText = '우리의 하루\n' + revisedText;
+  change(query('#record-form [name="text"]'), expandedText, 'input');
+  await click('#editor [data-action="close"]');
+  await until(() => !query('#editor').open, 'Second editor did not finish saving');
+  await click('.title-button[data-id="' + original.id + '"]');
+  const colors = [...query('#editor .post-text').querySelectorAll('.post-edit-text')];
+  assert(colors.map(span => span.textContent.trim()).join(',') === '우리의 하루,운동,공연', 'Edits from both sessions must remain highlighted');
+  assert(app.getComputedStyle(colors[0]).backgroundColor === 'rgb(234, 246, 253)', 'New edit has the wrong editor color');
+  assert(colors.slice(1).every(span => app.getComputedStyle(span).backgroundColor === 'rgb(252, 238, 244)'), 'Earlier edits lost their editor color');
+  await click('#editor [data-action="close"]');
+  mark('An edit by the other account preserves the earlier editor color');
+
   const { repository } = await import('/src/backend.js');
-  const version = added.updated_at;
+  const latest = await post();
+  const version = latest.updated_at;
   const outcomes = await Promise.allSettled([
-    repository.save('demo', 'demo-me', 'post', { ...added.data, text: 'Edited by the first account' }, original.id, version),
-    repository.save('demo', 'demo-partner', 'post', { ...added.data, text: 'Stale text' }, original.id, version)
+    repository.save('demo', 'demo-me', 'post', { ...latest.data, text: 'Edited by the first account' }, original.id, version),
+    repository.save('demo', 'demo-partner', 'post', { ...latest.data, text: 'Stale text' }, original.id, version)
   ]);
   assert(outcomes[0].status === 'fulfilled' && outcomes[1].status === 'rejected', 'The stale concurrent write was not rejected');
-  assert((await edits(original.id)).length === 3, 'A stale write generated a notice');
+  assert((await edits(original.id)).length === 5, 'A stale write generated a notice');
   const previousDocument = frame.contentDocument;
   app.location.reload();
   await until(() => frame.contentDocument !== previousDocument
@@ -106,6 +129,7 @@ try {
   const blue = await until(() => query(detail(1)), 'Blue editor label missing');
   assert(app.getComputedStyle(blue).backgroundColor === 'rgb(234, 246, 253)', 'Wrong blue color');
   assert(query(detail(2)), 'Text edit lost the other account photo attribution');
+  assert(!query('#editor .post-edit-text'), 'Missing edit details must leave an older client’s body uncolored');
   mark('Concurrent writes preserve the first save and separate blue text and pink photo attribution');
   output.dataset.status = 'pass';
 } catch (error) {

@@ -253,14 +253,17 @@ test('app autosaves, restores and discards only post forms across navigation, ac
         return previousSave(...args);
       };
       try {
-        input('text', 'First update');
+        input('text', '첫날 Original');
         for (let i = 0; i < 100 && !finish; i++) await new Promise(resolve => setTimeout(resolve, 5));
         assert.ok(finish); assert.equal(form.inert, undefined);
-        input('text', 'Second update'); input('text', 'Latest update');
+        input('text', '첫날 Original 중간'); input('text', '첫날 Original 마지막');
         const closing = click({ action: 'close' }); finish(); await closing;
         assert.equal(versions.length, 2); assert.notEqual(versions[0], versions[1]);
-        assert.equal(rows.get('owned').data.text, 'Latest update'); assert.equal(editor.open, false);
+        assert.equal(rows.get('owned').data.text, '첫날 Original 마지막'); assert.equal(editor.open, false);
         assert.equal(readPostDraft(scope('demo-me', 'demo', 'owned')), null);
+        await click({ action: 'open-post', id: 'owned' });
+        assert.ok(editor.innerHTML.includes('<p class="post-text"><span class="post-edit-text post-edit-slot-1">첫날 </span>Original<span class="post-edit-text post-edit-slot-1"> 마지막</span></p>'));
+        await click({ action: 'close' });
       } finally { repository.save = previousSave; }
     });
     await t.test('invalid and failed autosaves keep the editor open, and retry saves retained edits', async () => {
@@ -275,15 +278,19 @@ test('app autosaves, restores and discards only post forms across navigation, ac
       assert.equal(rows.get('owned').data.title, 'Recovered'); assert.equal(editor.open, true);
       await click({ action: 'close' }); assert.equal(editor.open, false);
     });
-    await t.test('existing events save title, target and time changes on input or change without submitting', async () => {
-      const event = { id: 'auto-event', kind: 'event', author_id: 'demo-me', created_at: row.created_at, data: { title: 'Original event', date: '2026-11-01', time: '', target: 'shared' } };
+    await t.test('existing events autosave the date, title and target while preserving their time and memo', async () => {
+      const event = { id: 'auto-event', kind: 'event', author_id: 'demo-me', created_at: row.created_at, data: { title: 'Original event', date: '2026-11-01', time: '09:00', endDate: '2026-11-03', endTime: '10:00', text: 'Original memo', target: 'shared' } };
       rows.set(event.id, event); await click({ action: 'refresh' });
       await click({ action: 'edit-event', id: event.id }); assert.doesNotMatch(editor.innerHTML, /type="submit"/);
-      input('title', 'Updated event'); input('time', '09:00'); input('endTime', '10:00');
+      assert.doesNotMatch(editor.innerHTML, /name="(?:time|endDate|endTime|text)"/);
+      input('title', 'Updated event'); input('date', '2026-11-02');
       form.elements.target.value = 'member-2'; await listeners.get('change')({ target: form.elements.target });
       await back(); assert.equal(editor.open, false);
       assert.equal(rows.get(event.id).data.title, 'Updated event');
       assert.equal(rows.get(event.id).data.target, 'member-2'); assert.equal(rows.get(event.id).data.time, '09:00');
+      assert.equal(rows.get(event.id).data.endDate, '2026-11-04');
+      assert.equal(rows.get(event.id).data.endTime, '10:00');
+      assert.equal(rows.get(event.id).data.text, 'Original memo');
       await click({ action: 'edit-event', id: event.id }); input('title', 'Pending before deletion');
       const previousConfirm = globalThis.confirm; globalThis.confirm = () => true;
       const previousRemove = repository.remove;
@@ -301,29 +308,32 @@ test('app autosaves, restores and discards only post forms across navigation, ac
     await t.test('live event edits use Google Calendar and retain failed edits for retry', async () => {
       const previousEvents = google.events, previousSave = google.saveEvent;
       const connected = Object.getOwnPropertyDescriptor(google, 'connected');
-      let remote = { id: 'google-autosave', summary: 'Google event', start: { date: '2026-11-01' }, end: { date: '2026-11-02' }, created: row.created_at };
+      let remote = { id: 'google-autosave', summary: 'Google event', description: 'Existing memo', start: { date: '2026-11-01' }, end: { date: '2026-11-02' }, created: row.created_at };
       const calls = []; let failing = false;
       Object.defineProperty(google, 'connected', { configurable: true, get: () => true });
       google.events = async () => [googleEvent(remote)];
-      google.saveEvent = async (data, id) => {
-        calls.push({ data, id }); if (failing) throw new Error('calendar offline');
-        remote = { ...remote, summary: data.title, description: data.text, start: { date: data.date }, end: { date: '2026-11-03' }, extendedProperties: { shared: { geonjukongTarget: data.target } } };
+      google.saveEvent = async (data, id, previous) => {
+        calls.push({ data, id, previous }); if (failing) throw new Error('calendar offline');
+        remote = { ...remote, summary: data.title, start: { date: data.date }, end: { date: '2026-11-03' }, extendedProperties: { shared: { geonjukongTarget: data.target } } };
         return remote;
       };
       try {
         liveUser = { id: 'demo-me', email: 'one' }; await link('com.geonjukong.couple://auth/callback');
         await click({ action: 'refresh' });
         await click({ action: 'edit-event', id: remote.id }); assert.doesNotMatch(editor.innerHTML, /type="submit"/);
-        input('title', 'Google updated'); input('text', 'Updated memo'); input('date', '2026-11-02'); input('endDate', '2026-11-02');
+        input('title', 'Google updated'); input('date', '2026-11-02');
         form.elements.target.value = 'member-1'; await listeners.get('change')({ target: form.elements.target });
         await back(); assert.equal(editor.open, false); assert.equal(calls.length, 1);
         assert.equal(calls[0].id, remote.id); assert.equal(calls[0].data.title, 'Google updated');
         assert.equal(calls[0].data.date, '2026-11-02'); assert.equal(calls[0].data.target, 'member-1');
+        assert.equal(calls[0].previous.date, '2026-11-01');
+        assert.equal(calls[0].data.text, undefined);
         await click({ action: 'edit-event', id: remote.id }); assert.equal(form.elements.title.value, 'Google updated');
-        failing = true; input('text', 'Retained memo'); await back();
+        failing = true; input('title', 'Retried event'); await back();
         assert.equal(editor.open, true); assert.match(form.error.textContent, /calendar offline/);
         failing = false; await click({ action: 'retry-record-save' });
-        assert.equal(remote.description, 'Retained memo'); await back(); assert.equal(editor.open, false);
+        assert.equal(calls.at(-1).previous.date, '2026-11-02');
+        assert.equal(remote.summary, 'Retried event'); assert.equal(remote.description, 'Existing memo'); await back(); assert.equal(editor.open, false);
       } finally {
         await click({ action: 'logout' }); google.events = previousEvents; google.saveEvent = previousSave;
         Object.defineProperty(google, 'connected', connected);

@@ -11,13 +11,19 @@ import { createPostDraft, readPostDraft } from './post-drafts.js';
 import { createRecordAutosave } from './record-autosave.js';
 import { lockPage, unlockPage, installDialogDismissal, focusReplyInput } from './dialog-behavior.js';
 import { installGalleryDrag } from './gallery.js';
+import { installCalendarSwipe } from './calendar-swipe.js';
 import { createDriveVideoPlayer } from './drive-video.js';
 installGalleryDrag();
+installCalendarSwipe(offset => {
+  if (!startupPending && state.view === 'calendar' && !state.busy && !$('#editor').open) {
+    changeCalendarMonth(new Date(state.year, state.month + offset, 1)).catch(report);
+  }
+});
 
 const $ = selector => document.querySelector(selector);
 let today = dateKey();
 const now = new Date();
-const state = { mode: 'demo', user: 'demo-me', view: 'home', year: now.getFullYear(), month: now.getMonth(), day: today, records: [], events: [], upcomingEvents: [], upcomingError: '', bucketItems: [], profiles: [], members: [], busy: false, filter: '', error: '', noticeError: '', calendarError: '', lastSync: null, notificationReads: [], couple: {}, activePost: null, postScroll: 0, replyTo: '' };
+const state = { mode: 'demo', user: 'demo-me', view: 'home', year: now.getFullYear(), month: now.getMonth(), day: today, records: [], events: [], upcomingEvents: [], upcomingError: '', bucketItems: [], profiles: [], members: [], busy: false, filter: '', error: '', noticeError: '', calendarError: '', notificationReads: [], couple: {}, activePost: null, postScroll: 0, replyTo: '' };
 state.loading = {}; state.loadErrors = {};
 let sessionSequence = 0, coupleSetupPending = false, pendingProfile = null;
 const sessionCurrent = () => {
@@ -33,7 +39,7 @@ const paths = {
   chat: '<path d="M21 11.5a8.5 8.5 0 0 1-8.5 8.5H4l-3 2 2-7a8.5 8.5 0 1 1 18-3.5Z"/><path d="M7 11h.01M12 11h.01M17 11h.01"/>',
   settings: '<circle cx="12" cy="12" r="3"/><path d="m9 3-1 3-3 1-2 3 2 3v4l4 1 3 3 3-3 4-1v-4l2-3-2-3-3-1-1-3Z"/>',
   plus: '<path d="M12 5v14M5 12h14"/>', arrow: '<path d="M5 12h14m-6-6 6 6-6 6"/>',
-  left: '<path d="m15 6-6 6 6 6"/>', right: '<path d="m9 6 6 6-6 6"/>',
+  left: '<path d="m15 6-6 6 6 6"/>', right: '<path d="m9 6 6 6-6 6"/>', down: '<path d="m6 9 6 6 6-6"/>',
   cloud: '<path d="M7 18a5 5 0 1 1 1-10 6 6 0 0 1 12 2 4 4 0 0 1-1 8Z"/>',
   close: '<path d="m6 6 12 12M6 18 18 6"/>', send: '<path d="m22 2-7 20-4-9L2 9Zm0 0L11 13"/>',
   check: '<path d="m5 12 4 4L19 6"/>', download: '<path d="M12 3v12m-5-5 5 5 5-5M4 16v5h16v-5"/>',
@@ -52,8 +58,14 @@ const memoriesRows = () => records('post');
 const postTitle = row => row.data.title || '제목 없음';
 let postCommentsOnly = false;
 let replyFocusCleanup = null;
-const canEdit = row => row.author_id === state.user || row.kind === 'post' && row.data.space === 'board';
-const notices = () => sortRecords(state.records.filter(r => (['post','event_notice'].includes(r.kind) || r.kind === 'comment' && memoriesRows().some(post => post.id === r.data.postId) || state.mode === 'demo' && r.kind === 'event') && r.author_id !== state.user));
+const canEdit = row => row.kind === 'post' || row.author_id === state.user;
+const noticePostId = row => row.kind === 'post_edit_notice' ? row.parent_id : row.kind === 'comment' ? row.data.postId : null;
+function notices() {
+  const postIds = new Set(memoriesRows().map(post => post.id));
+  return sortRecords(state.records.filter(r => r.author_id !== state.user && (
+    ['post', 'event_notice'].includes(r.kind) || postIds.has(noticePostId(r)) || state.mode === 'demo' && r.kind === 'event'
+  )));
+}
 const noticeRead = id => state.notificationReads.some(r => r.record_id === id && r.user_id === state.user);
 let badgeUpdate = Promise.resolve();
 function syncNotificationBadge() {
@@ -93,20 +105,32 @@ function resetFeatures() {
   // Feature loaders also write state internally, so guard those writes across sessions.
   const scopedState = new Proxy(state, { set(target, key, value) { if (current()) target[key] = value; return true; } });
   const options = { state: scopedState, repository, local, dialog: (...args) => { if (current()) dialog(...args); }, closeDialog: () => { if (current()) closeDialog(); }, render: () => { if (current()) render(); }, toast: message => { if (current()) toast(message); } };
-  profiles = createProfiles({ ...options, currentEmail: () => auth.user?.email });
+  profiles = createProfiles({ ...options, currentEmail: () => auth.user?.email, onViewed: () => {
+    if (!current()) return;
+    for (const dot of $('#app').querySelectorAll?.('.profile-update-dot') || []) {
+      dot.parentElement.removeAttribute('aria-description');
+      dot.remove();
+    }
+  } });
   bucket = createBucketList(options);
 }
 resetFeatures();
 const nameOf = id => profiles.nameOf(id);
 const avatar = (id, small = false) => profiles.avatar(id, small);
+function memberName(slot) {
+  const member = state.members.find(item => Number(item.slot) === slot);
+  const profile = state.profiles.find(item => item.email === member?.email);
+  const id = state.mode === 'demo' ? (slot === 1 ? 'demo-me' : 'demo-partner') : profile?.user_id;
+  return id ? nameOf(id) : member?.display_name || (slot === 1 ? '남자쪽' : '여자쪽');
+}
+function postEditBadge(slot, label) {
+  if (slot !== 1 && slot !== 2) return '';
+  return `<span class="post-edit-badge post-edit-slot-${slot}">${e(label)} · ${e(memberName(slot))}</span>`;
+}
 function eventTargets() {
-  return [{ value: 'shared', label: '공용 일정', tone: 'shared' }, ...[1, 2].map(slot => {
-    const member = state.members.find(item => Number(item.slot) === slot);
-    const profile = state.profiles.find(item => item.email === member?.email);
-    const id = state.mode === 'demo' ? (slot === 1 ? 'demo-me' : 'demo-partner') : profile?.user_id;
-    const name = id ? nameOf(id) : member?.display_name || (slot === 1 ? '남자쪽' : '여자쪽');
-    return { value: `member-${slot}`, label: `${name} 일정`, tone: slot === 1 ? 'male' : 'female' };
-  })];
+  return [{ value: 'shared', label: '공용 일정', tone: 'shared' }, ...[1, 2].map(slot => ({
+    value: `member-${slot}`, label: `${memberName(slot)} 일정`, tone: slot === 1 ? 'male' : 'female'
+  }))];
 }
 const eventTarget = data => eventTargets().find(item => item.value === data.target) || eventTargets()[0];
 function eventTargetPicker(data) {
@@ -266,12 +290,17 @@ function report(error) { console.error(error.message); toast(error.message || '�
 function empty(title, text, action = '') { return `<div class="empty">${icon('heart')}<h3>${title}</h3><p>${text}</p>${action}</div>`; }
 const addButton = (kind, label, cls = 'primary') => `<button class="${cls}" data-action="new" data-kind="${kind}">${icon('plus')}${label}</button>`;
 function scene() { return `<svg class="together-art" viewBox="0 0 440 250" fill="none" aria-hidden="true"><circle cx="310" cy="62" r="39" fill="#efcf95"/><path d="M1 190c87-80 143-13 229-40 83-26 120-10 211 40v60H1Z" fill="#ccd2b5"/><path d="M0 221c89-21 112-53 196-26 82 26 171-41 244-1v56H0Z" fill="#93aa8b"/><path d="M327 189v-76m-17 30 17 13 18-24" stroke="#526c4f" stroke-width="3"/><ellipse cx="327" cy="106" rx="30" ry="45" fill="#6f8b66"/><path d="M106 206c-3-37 7-77 37-77s40 40 37 77" fill="#faf2dc"/><path d="M168 210c-3-30 4-64 30-64s36 34 34 64" fill="#d9a385"/><path d="M111 173c11-8 21-8 31-2m42 10c8-6 17-6 24-1" stroke="#536044" stroke-width="2" stroke-linecap="round"/><path d="m137 184 8 4-8 4m68-1 7 4-7 4" fill="#dba758"/><path d="M87 217c33-6 91 2 146-2" stroke="#647c54" stroke-width="3" stroke-linecap="round"/><path d="m242 109 5 6 5-6c12-14-17-20-10 0Z" fill="#bc715d"/><path d="M41 66c17-17 34-17 51 0m269-35c12-12 24-12 36 0" stroke="#a3ad91" stroke-width="2" stroke-linecap="round"/></svg>`; }
-const demoBanner = () => `<div class="demo-banner ${state.mode === 'live' ? 'live-banner' : ''}">${icon(state.mode === 'demo' ? 'cloud' : 'check')}<span>${state.mode === 'demo' ? '체험 기록은 이 브라우저에만 저장돼요. 두 기기에서 함께 쓰려면 계정을 연결해 주세요.' : `두 사람에게만 공개되는 공간이에요.${state.lastSync ? ` · ${timeOf(state.lastSync)} 동기화` : ''}`}</span><button data-view="settings">${state.mode === 'demo' ? '연결 설정' : '관리'} ${icon('right')}</button></div>`;
+const demoBanner = () => `<div class="demo-banner">${icon('cloud')}<span>체험 기록은 이 브라우저에만 저장돼요. 두 기기에서 함께 쓰려면 계정을 연결해 주세요.</span><button data-view="settings">연결 설정 ${icon('right')}</button></div>`;
 function render() {
   today = dateKey();
   syncNotificationBadge();
-  $('#app').innerHTML = `<aside class="sidebar"><a class="brand" href="#home" data-view="home" aria-label="GeonJuKong 홈">${icon('heart')}<span>GeonJuKong<small>JUST THE TWO OF US</small></span></a><div class="sidebar-caption">우리의 작은 공간</div><nav aria-label="주 메뉴">${Object.entries(navigation).map(([view, glyph]) => `<button class="nav-item ${state.view === view ? 'active' : ''}" data-view="${view}" ${state.view === view ? 'aria-current="page"' : ''}>${icon(glyph)}<span>${labels[view]}</span></button>`).join('')}</nav><div class="sidebar-bottom"><div class="pair-avatars">${avatar(state.user)}${avatar(state.user === 'demo-me' ? 'demo-partner' : 'other')}</div><strong>우리 둘이면 충분해</strong><span>작은 순간도 오래도록.</span><div class="tiny-flower">✳</div></div></aside>
-  <main><header class="topbar home-topbar"><div class="topbar-right"><button class="icon-button notification-button" data-action="notice-list" aria-label="알림${notices().some(r => !noticeRead(r.id)) ? ", 읽지 않은 알림 있음" : ", 모두 읽음"}">${icon('bell')}${notices().some(r => !noticeRead(r.id)) ? '<i class="notification-dot"></i>' : ''}</button></div></header><div class="page ${state.view === 'home' ? 'home-page' : state.view === 'calendar' ? 'calendar-page' : ''}">${['home', 'memories', 'calendar'].includes(state.view) ? '' : demoBanner()}${state.error ? `<div class="error-banner" role="alert">${e(state.error)} <button data-action="refresh">다시 시도</button></div>` : ''}${state.noticeError ? `<div class="error-banner" role="alert">${e(state.noticeError)} <button data-action="refresh">다시 시도</button></div>` : ''}${state.mode === 'live' && auth.googleWarning ? `<div class="error-banner" role="alert">${e(auth.googleWarning)} <button data-view="settings">연결 설정</button></div>` : ''}${areaStatus('notifications', '알림 확인')}${views[state.view]()}</div><footer class="footer">GeonJuKong <span>소중한 건, 함께한 시간.</span><span class="footer-heart">♡</span></footer></main>`;
+  const profileUpdated = profiles.hasUpdate('other');
+  const navItems = Object.entries(navigation).map(([view, glyph]) => {
+    const updated = view === 'settings' && profileUpdated;
+    return `<button class="nav-item ${state.view === view ? 'active' : ''}" data-view="${view}" ${state.view === view ? 'aria-current="page"' : ''}${updated ? ' aria-description="확인하지 않은 프로필 변경"' : ''}>${icon(glyph)}<span>${labels[view]}</span>${updated ? '<span class="profile-update-dot" aria-hidden="true"></span>' : ''}</button>`;
+  }).join('');
+  $('#app').innerHTML = `<aside class="sidebar"><a class="brand" href="#home" data-view="home" aria-label="GeonJuKong 홈">${icon('heart')}<span>GeonJuKong<small>JUST THE TWO OF US</small></span></a><div class="sidebar-caption">우리의 작은 공간</div><nav aria-label="주 메뉴">${navItems}</nav><div class="sidebar-bottom"><div class="pair-avatars">${avatar(state.user)}${avatar('other')}</div><strong>우리 둘이면 충분해</strong><span>작은 순간도 오래도록.</span><div class="tiny-flower">✳</div></div></aside>
+  <main><header class="topbar home-topbar"><div class="topbar-right"><button class="icon-button notification-button" data-action="notice-list" aria-label="알림${notices().some(r => !noticeRead(r.id)) ? ", 읽지 않은 알림 있음" : ", 모두 읽음"}">${icon('bell')}${notices().some(r => !noticeRead(r.id)) ? '<i class="notification-dot"></i>' : ''}</button></div></header><div class="page ${state.view === 'home' ? 'home-page' : state.view === 'calendar' ? 'calendar-page' : ''}">${state.mode === 'demo' && ['bucket', 'settings'].includes(state.view) ? demoBanner() : ''}${state.error ? `<div class="error-banner" role="alert">${e(state.error)} <button data-action="refresh">다시 시도</button></div>` : ''}${state.noticeError ? `<div class="error-banner" role="alert">${e(state.noticeError)} <button data-action="refresh">다시 시도</button></div>` : ''}${state.mode === 'live' && auth.googleWarning ? `<div class="error-banner" role="alert">${e(auth.googleWarning)} <button data-view="settings">연결 설정</button></div>` : ''}${areaStatus('notifications', '알림 확인')}${views[state.view]()}</div><footer class="footer">GeonJuKong <span>소중한 건, 함께한 시간.</span><span class="footer-heart">♡</span></footer></main>`;
   hydrateMedia();
   if (coupleSetupPending && state.loading.couple === 'ready' && !Object.keys(state.couple).length && !$('#editor').open && !state.busy && !document.activeElement.matches('input,textarea,select')) { coupleSetupPending = false; openCoupleSetup(); }
 }
@@ -311,12 +340,24 @@ function home() {
   <section class="home-section schedule-card"><div class="section-heading"><h2>NEXT EVENT</h2><button class="text-button" data-view="calendar">더보기 ${icon('right')}</button></div>${state.mode === 'live' && areaStatus('upcoming', '다가오는 일정') ? areaStatus('upcoming', '다가오는 일정') : state.mode === 'live' && !google.connected && !next ? empty('일정을 연결해 볼까요?', '설정에서 Google을 연결하면 공유 일정이 보여요.') : next ? `<div class="home-event event-tone-${eventTarget(next.data).tone}"><div class="home-event-date"><strong>${daysUntil === 0 ? 'D-DAY' : `D-${daysUntil}`}</strong><span>${formatDate(next.data.date)}</span></div><span class="home-event-icon">${icon('calendar')}</span><div class="home-event-detail"><div><strong>${e(postTitle(next))}</strong><span class="event-target-name">${e(eventTarget(next.data).label)}</span><p>${e(next.data.text || next.data.time || '함께하는 날')}</p></div>${next.data.automatic ? '' : `<button class="icon-button" data-action="edit-event" data-id="${e(next.id)}" aria-label="${e(postTitle(next))} 일정 보기">${icon('right')}</button>`}</div></div>` : empty('아직 정해진 약속이 없어요', '함께하고 싶은 하루를 남겨 보세요.', addButton('event', '약속 추가', 'secondary'))}</section>
   <section class="home-section memories-section museum-memories"><div class="section-heading"><h2>RECENT MEMORY</h2><button class="text-button" data-view="memories">모두 보기 ${icon('right')}</button></div><div class="memory-grid">${recentPosts.length ? postCard(recentPosts[0]) : areaStatus('records', '추억') || empty('첫 번째 추억을 기다려요', '사진과 짧은 이야기로 시작해 보세요.', addButton('post', '추억 남기기'))}</div></section>`;
 }
+function showCalendarYearPicker(start = Math.floor(state.year / 10) * 10) {
+  const years = Array.from({ length: 10 }, (_, index) => start + index);
+  dialog('연도 선택', `<div class="calendar-picker-heading"><button type="button" class="icon-button" data-action="calendar-year-page" data-year="${start - 10}" aria-label="이전 10년">${icon('left')}</button><strong>${start}–${start + 9}년</strong><button type="button" class="icon-button" data-action="calendar-year-page" data-year="${start + 10}" aria-label="다음 10년">${icon('right')}</button></div><div class="calendar-picker-grid calendar-picker-years">${years.map(year => `<button type="button" data-action="calendar-select-year" data-year="${year}" aria-pressed="${year === state.year}">${year}년</button>`).join('')}</div>`);
+  ($('.calendar-picker-grid [aria-pressed="true"]') || $('.calendar-picker-grid button'))?.focus();
+}
+
+function showCalendarMonthPicker(year) {
+  const months = Array.from({ length: 12 }, (_, month) => month);
+  dialog(`${year}년 월 선택`, `<button type="button" class="text-button calendar-picker-back" data-action="calendar-year-page" data-year="${Math.floor(year / 10) * 10}">${icon('left')}연도 다시 선택</button><div class="calendar-picker-grid">${months.map(month => `<button type="button" data-action="calendar-select-month" data-year="${year}" data-month="${month}" aria-pressed="${year === state.year && month === state.month}">${month + 1}월</button>`).join('')}</div>`);
+  ($('.calendar-picker-grid [aria-pressed="true"]') || $('.calendar-picker-grid button'))?.focus();
+}
+
 function calendar() {
   const grid = monthGrid(state.year, state.month); const items = events(); const holidays = [...new Set(grid.map(d=>Number(d.key.slice(0,4))))].flatMap(koreaHolidays);
   const dayEvents = items.filter(r => eventOnDate(r, state.day)).sort((a,b) => (a.data.time || '').localeCompare(b.data.time || ''));
   const dayPosts = records('post').filter(r => r.data.date === state.day);
   const syncStatus = state.mode === 'live' ? areaStatus('calendar', 'Google 캘린더 동기화') : '';
-  return `${syncStatus}${pageTitle('OUR SHARED DAYS', '함께 채우는 달력', '약속도, 마음도. 같은 날짜에 나란히.', addButton('event', '약속 추가'))}<div class="calendar-layout"><section class="card calendar-card"><div class="month-heading"><h2>${state.year}년 <strong>${state.month + 1}월</strong></h2><div><button class="text-button" data-action="today">오늘</button><button class="icon-button" data-action="month" data-offset="-1" aria-label="이전 달">${icon('left')}</button><button class="icon-button" data-action="month" data-offset="1" aria-label="다음 달">${icon('right')}</button></div></div><div class="calendar-week">${['일','월','화','수','목','금','토'].map(d => `<span>${d}</span>`).join('')}</div><div class="calendar-grid">${grid.map(d => { const ev = items.filter(r => eventOnDate(r, d.key)); const holiday = holidays.filter(h=>h.date===d.key).map(h=>h.title).join(', '); const red = new Date(`${d.key}T12:00:00`).getDay()===0 || holiday; const photo = sortRecords(memoriesRows().filter(r => r.data.date === d.key)).flatMap(r => r.data.files || []).find(f => f.type.startsWith('image/') || f.thumbnail?.type.startsWith('image/')); const thumb = photo && previewFile(photo); return `<button class="calendar-day ${red ? 'holiday' : ''} ${d.current ? '' : 'outside'} ${d.key === state.day ? 'selected' : ''} ${d.key === today ? 'today' : ''}" data-action="day" data-date="${d.key}" title="${e(holiday)}" aria-label="${formatDate(d.key)} ${e(holiday)} 일정 ${ev.length}개" aria-pressed="${d.key === state.day}"><span>${d.day}</span><div class="day-markers">${holiday ? `<small class="holiday-name">${e(holiday)}</small>` : ''}${ev.slice(0, 2).map(r => `<small class="event-marker event-tone-${eventTarget(r.data).tone}" title="${e(eventTarget(r.data).label)}">${e(r.data.title)}</small>`).join('')}${ev.length > 2 ? `<small>+${ev.length - 2}</small>` : ''}</div>${thumb ? `<div class="calendar-preview" aria-hidden="true">${thumb.source === 'local' ? `<img data-file="${e(thumb.id)}" alt="">` : drivePhoto(thumb, '')}</div>` : ''}</button>`; }).join('')}</div><p class="setting-hint">${state.year === 2028 ? '2028년 공휴일은 사전 자료로 변경될 수 있어요.' : HOLIDAY_YEARS.includes(state.year) ? '대한민국 공휴일 · 임시공휴일 추가 지정은 자료 업데이트가 필요해요.' : '공휴일 자료는 2023~2028년 제공해요.'}</p><div class="calendar-legend">${eventTargets().map(item => `<span class="event-tone-${item.tone}"><i aria-hidden="true"></i>${e(item.label)}</span>`).join('')}${state.mode === 'live' ? '<span>Google Calendar</span>' : '<span>체험 캘린더</span>'}</div></section><aside class="card date-detail"><p class="eyebrow">ON THIS DAY</p><h2>${formatDate(state.day)}</h2><p class="holiday-name">${e(holidays.filter(h=>h.date===state.day).map(h=>h.title).join(', '))}</p><h3>우리의 약속 <span>${dayEvents.length}</span></h3>${dayEvents.length ? eventRows(dayEvents) : areaStatus('calendar', '일정') || '<p class="muted">아직 약속이 없는 날이에요.</p>'}<button class="full-width secondary" data-action="new" data-kind="event">${icon('plus')}이날 약속 추가</button>${dayPosts.length ? `<div class="divider"></div><h3>이날의 추억</h3>${dayPosts.map(r => `<button class="text-button" data-action="open-post" data-id="${r.id}">${e(r.data.title)} ${icon('right')}</button>`).join('')}` : ''}</aside></div>`;
+  return `${syncStatus}${pageTitle('OUR SHARED DAYS', '함께 채우는 달력', '약속도, 마음도. 같은 날짜에 나란히.', addButton('event', '약속 추가'))}<div class="calendar-layout"><section class="card calendar-card"><div class="month-heading"><h2><button type="button" class="calendar-month-title" data-action="calendar-open-picker" aria-haspopup="dialog">${state.year}년 <strong>${state.month + 1}월</strong>${icon('down')}</button></h2><div><button class="text-button" data-action="today">오늘</button><button class="icon-button" data-action="month" data-offset="-1" aria-label="이전 달">${icon('left')}</button><button class="icon-button" data-action="month" data-offset="1" aria-label="다음 달">${icon('right')}</button></div></div><div class="calendar-week">${['일','월','화','수','목','금','토'].map(d => `<span>${d}</span>`).join('')}</div><div class="calendar-grid">${grid.map(d => { const ev = items.filter(r => eventOnDate(r, d.key)); const holiday = holidays.filter(h=>h.date===d.key).map(h=>h.title).join(', '); const red = new Date(`${d.key}T12:00:00`).getDay()===0 || holiday; const photo = sortRecords(memoriesRows().filter(r => r.data.date === d.key)).flatMap(r => r.data.files || []).find(f => f.type.startsWith('image/') || f.thumbnail?.type.startsWith('image/')); const thumb = photo && previewFile(photo); return `<button class="calendar-day ${red ? 'holiday' : ''} ${d.current ? '' : 'outside'} ${d.key === state.day ? 'selected' : ''} ${d.key === today ? 'today' : ''}" data-action="day" data-date="${d.key}" title="${e(holiday)}" aria-label="${formatDate(d.key)} ${e(holiday)} 일정 ${ev.length}개" aria-pressed="${d.key === state.day}"><span>${d.day}</span><div class="day-markers">${holiday ? `<small class="holiday-name">${e(holiday)}</small>` : ''}${ev.slice(0, 2).map(r => `<small class="event-marker event-tone-${eventTarget(r.data).tone}" title="${e(eventTarget(r.data).label)}">${e(r.data.title)}</small>`).join('')}${ev.length > 2 ? `<small>+${ev.length - 2}</small>` : ''}</div>${thumb ? `<div class="calendar-preview" aria-hidden="true">${thumb.source === 'local' ? `<img data-file="${e(thumb.id)}" alt="">` : drivePhoto(thumb, '')}</div>` : ''}</button>`; }).join('')}</div><p class="setting-hint">${state.year === 2028 ? '2028년 공휴일은 사전 자료로 변경될 수 있어요.' : HOLIDAY_YEARS.includes(state.year) ? '대한민국 공휴일 · 임시공휴일 추가 지정은 자료 업데이트가 필요해요.' : '공휴일 자료는 2023~2028년 제공해요.'}</p><div class="calendar-legend">${eventTargets().map(item => `<span class="event-tone-${item.tone}"><i aria-hidden="true"></i>${e(item.label)}</span>`).join('')}${state.mode === 'live' ? '<span>Google Calendar</span>' : '<span>체험 캘린더</span>'}</div></section><aside class="card date-detail"><p class="eyebrow">ON THIS DAY</p><h2>${formatDate(state.day)}</h2><p class="holiday-name">${e(holidays.filter(h=>h.date===state.day).map(h=>h.title).join(', '))}</p><h3>우리의 약속 <span>${dayEvents.length}</span></h3>${dayEvents.length ? eventRows(dayEvents) : areaStatus('calendar', '일정') || '<p class="muted">아직 약속이 없는 날이에요.</p>'}<button class="full-width secondary" data-action="new" data-kind="event">${icon('plus')}이날 약속 추가</button>${dayPosts.length ? `<div class="divider"></div><h3>이날의 추억</h3>${dayPosts.map(r => `<button class="text-button" data-action="open-post" data-id="${r.id}">${e(r.data.title)} ${icon('right')}</button>`).join('')}` : ''}</aside></div>`;
 }
 function drivePhoto(file, alt, allowAccess = false, priority = false) {
   const original = file; file = previewFile(file);
@@ -331,7 +372,8 @@ function postCard(row, priority = false) {
   const files = row.data.files || [];
   const cover = files.length ? `<div class="memory-cover memory-gallery"><div class="memory-slides" aria-label="첨부 파일 미리보기" tabindex="0">${files.map((originalFile, index) => { let file = previewFile(originalFile); if (file && !cachedPhotoUrl(file) && cachedPhotoUrl(originalFile)) file = originalFile; return originalFile.type.startsWith('video/') ? `<div class="memory-slide">${videoPreview(originalFile)}</div>` : `<button class="memory-slide" data-action="open-post" data-id="${row.id}" aria-label="${e(postTitle(row))} ${state.view === 'memories' ? '일기' : '게시글'} 열기">${file.type.startsWith('image/') ? file.source === 'local' ? localPhoto(originalFile, file.name, priority && index === 0) : drivePhoto(originalFile,file.name,false,priority && index === 0) : `<div class="file-cover">${icon('cloud')}<span>Drive에 보관한 순간</span><small>${e(file.name)}</small></div>`}</button>`; }).join('')}</div>${files.length > 1 ? `<button type="button" class="memory-arrow memory-prev" data-action="attachment-prev" aria-label="이전 사진 또는 동영상" disabled>${icon('left')}</button><button type="button" class="memory-arrow memory-next" data-action="attachment-next" aria-label="다음 사진 또는 동영상">${icon('right')}</button><span class="file-count attachment-position" aria-live="polite">1 / ${files.length}</span>` : ''}</div>` : '';
   const commentCount = records('comment').filter(c => c.data.postId === row.id).length;
-  return `<article class="memory-card${files.length ? '' : ' memory-text-only'}">${cover}<div class="memory-info" data-action="open-post" data-id="${row.id}"><p class="memory-date">${formatDate(row.data.date, { year:'numeric',month:'2-digit',day:'2-digit' })}</p><button class="title-button" data-action="open-post" data-id="${row.id}"><h3>${e(postTitle(row))}</h3></button><button type="button" class="memory-excerpt" data-action="open-post" data-id="${row.id}" aria-haspopup="dialog">${e(row.data.text || '함께한 순간을 간직해요.')}</button><div class="memory-meta"><span>${avatar(row.author_id, true)}${e(nameOf(row.author_id))}</span><button type="button" class="memory-comments" data-action="open-comments" data-id="${row.id}" aria-label="${e(postTitle(row))} 댓글 ${commentCount}개 보기" aria-haspopup="dialog">${icon('chat')}${commentCount}</button></div></div></article>`;
+  const edits = postEditBadge(row.post_text_editor, '글 수정') + postEditBadge(row.post_media_editor, '첨부 수정');
+  return `<article class="memory-card${files.length ? '' : ' memory-text-only'}">${cover}<div class="memory-info" data-action="open-post" data-id="${row.id}"><p class="memory-date">${formatDate(row.data.date, { year:'numeric',month:'2-digit',day:'2-digit' })}</p><button class="title-button" data-action="open-post" data-id="${row.id}"><h3>${e(postTitle(row))}</h3></button><button type="button" class="memory-excerpt" data-action="open-post" data-id="${row.id}" aria-haspopup="dialog">${e(row.data.text || '함께한 순간을 간직해요.')}</button>${edits ? `<div class="post-edit-badges">${edits}</div>` : ''}<div class="memory-meta"><span>${avatar(row.author_id, true)}${e(nameOf(row.author_id))}</span><button type="button" class="memory-comments" data-action="open-comments" data-id="${row.id}" aria-label="${e(postTitle(row))} 댓글 ${commentCount}개 보기" aria-haspopup="dialog">${icon('chat')}${commentCount}</button></div></div></article>`;
 }
 function memories() {
   const list = sortRecords(memoriesRows(), 'date').filter(row => `${row.data.title} ${row.data.text}`.toLowerCase().includes(state.filter.toLowerCase()));
@@ -593,7 +635,9 @@ function openPost(row, scroll = 0, commentsOnly = postCommentsOnly) {
     $('#editor').scrollTop = scroll; hydrateMedia(); return;
   }
 
-  dialog(e(postTitle(row)), `<article class="post-detail"><div class="byline">${avatar(row.author_id,true)}<span>${e(nameOf(row.author_id))} · ${formatDate(row.data.date)}</span></div><p class="record-times">작성 ${e(new Date(row.created_at).toLocaleString('ko-KR'))}${row.updated_at && row.updated_at !== row.created_at ? ` · 수정 ${e(new Date(row.updated_at).toLocaleString('ko-KR'))}` : ''}</p><p class="post-text">${e(row.data.text || '')}</p>${row.data.files?.length ? `<div class="attachment-gallery"><div class="attachments" aria-label="첨부 파일" tabindex="0">${(row.data.files || []).map((file, index) => `<div class="attachment" role="group" aria-label="${index + 1} / ${row.data.files.length}">${file.type.startsWith('video/') ? videoPreview(file) : file.source === 'local' ? localPhoto(file, file.name) : drivePhoto(file,file.name,true)}<button class="secondary" data-action="open-file" data-id="${e(file.id)}" data-source="${file.source}">${icon('download')}원본 열기</button></div>`).join('')}</div>${row.data.files?.length > 1 ? `<div class="attachment-navigation"><button type="button" class="icon-button" data-action="attachment-prev" aria-label="이전 사진 또는 동영상" disabled>${icon('left')}</button><span class="attachment-position" aria-live="polite">1 / ${row.data.files.length}</span><button type="button" class="icon-button" data-action="attachment-next" aria-label="다음 사진 또는 동영상">${icon('right')}</button></div>` : ''}</div>` : ''}${canEdit(row) ? `<div class="post-tools"><button class="text-button" data-action="edit" data-id="${row.id}">${state.view === 'memories' ? '일기 수정' : '게시글 수정'}</button>${row.author_id === state.user ? `<button class="text-button danger" data-action="delete" data-id="${row.id}">${state.view === 'memories' ? '일기 삭제' : '삭제'}</button>` : ''}</div>` : ''}<div class="divider"></div>${commentSection(row)}</article>`); $('#editor').scrollTop = scroll; hydrateMedia();
+  const textEdit = postEditBadge(row.post_text_editor, '글 수정');
+  const mediaEdit = postEditBadge(row.post_media_editor, '첨부 수정');
+  dialog(e(postTitle(row)), `<article class="post-detail"><div class="byline">${avatar(row.author_id,true)}<span>${e(nameOf(row.author_id))} · ${formatDate(row.data.date)}</span></div><p class="record-times">작성 ${e(new Date(row.created_at).toLocaleString('ko-KR'))}${row.updated_at && row.updated_at !== row.created_at ? ` · 수정 ${e(new Date(row.updated_at).toLocaleString('ko-KR'))}` : ''}</p>${textEdit ? `<div class="post-edit-badges">${textEdit}</div>` : ''}<p class="post-text${textEdit ? ` post-edit-slot-${row.post_text_editor}` : ''}">${e(row.data.text || '')}</p>${mediaEdit ? `<div class="post-edit-badges">${mediaEdit}</div>` : ''}${row.data.files?.length ? `<div class="attachment-gallery"><div class="attachments" aria-label="첨부 파일" tabindex="0">${(row.data.files || []).map((file, index) => `<div class="attachment" role="group" aria-label="${index + 1} / ${row.data.files.length}">${file.type.startsWith('video/') ? videoPreview(file) : file.source === 'local' ? localPhoto(file, file.name) : drivePhoto(file,file.name,true)}<button class="secondary" data-action="open-file" data-id="${e(file.id)}" data-source="${file.source}">${icon('download')}원본 열기</button></div>`).join('')}</div>${row.data.files?.length > 1 ? `<div class="attachment-navigation"><button type="button" class="icon-button" data-action="attachment-prev" aria-label="이전 사진 또는 동영상" disabled>${icon('left')}</button><span class="attachment-position" aria-live="polite">1 / ${row.data.files.length}</span><button type="button" class="icon-button" data-action="attachment-next" aria-label="다음 사진 또는 동영상">${icon('right')}</button></div>` : ''}</div>` : ''}${canEdit(row) ? `<div class="post-tools"><button class="text-button" data-action="edit" data-id="${row.id}">${state.view === 'memories' ? '일기 수정' : '게시글 수정'}</button>${row.author_id === state.user ? `<button class="text-button danger" data-action="delete" data-id="${row.id}">${state.view === 'memories' ? '일기 삭제' : '삭제'}</button>` : ''}</div>` : ''}<div class="divider"></div>${commentSection(row)}</article>`); $('#editor').scrollTop = scroll; hydrateMedia();
 }
 function commentSection(row) {
   return `<h3>둘이 나누는 이야기 <span class="muted">${records('comment').filter(c => c.data.postId === row.id).length}</span></h3><div class="comments">${commentList(row)}</div>${state.replyTo ? '' : commentForm(row)}`;
@@ -609,15 +653,31 @@ function commentList(row) {
 }
 function openNotices(message = '', failed = false) {
   state.activePost = null;
-  dialog('알림', (message ? `<p class="notification-feedback ${failed ? 'form-error' : 'setting-hint'}" role="${failed ? 'alert' : 'status'}">${e(message)}</p>` : '') + (notices().some(r => !noticeRead(r.id)) ? `<div class="notification-actions"><button class="text-button" data-action="notice-read-all" ${state.busy ? 'disabled aria-busy="true"' : ''}>${state.busy ? '읽음 처리 중…' : '모두 읽음'}</button></div>` : '') + '<div class="notification-list">' + notices().map(r => {
+  const items = notices();
+  dialog('알림', (message ? `<p class="notification-feedback ${failed ? 'form-error' : 'setting-hint'}" role="${failed ? 'alert' : 'status'}">${e(message)}</p>` : '') + (items.some(r => !noticeRead(r.id)) ? `<div class="notification-actions"><button class="text-button" data-action="notice-read-all" ${state.busy ? 'disabled aria-busy="true"' : ''}>${state.busy ? '읽음 처리 중…' : '모두 읽음'}</button></div>` : '') + '<div class="notification-list">' + items.map(r => {
     const isEvent = r.kind === 'event' || r.kind === 'event_notice';
-    const parent = r.kind === 'comment' ? state.records.find(item => item.id === r.data.postId) : null;
+    const parentId = noticePostId(r);
+    const parent = parentId ? state.records.find(item => item.id === parentId) : null;
     const title = isEvent ? r.data.title : postTitle(parent || r);
-    const action = isEvent ? '일정을 등록했습니다.' : r.kind === 'comment' ? (r.data.replyTo ? '답글을 달았습니다.' : '댓글을 달았습니다.') : '게시글을 올렸습니다.';
-    return `<button class="notification-item ${noticeRead(r.id) ? '' : 'unread'}" data-action="notice-open" data-id="${e(r.id)}"><strong>${e(nameOf(r.author_id))}님이 ${action}</strong><span>${e(title)} · ${e(new Date(r.created_at).toLocaleString('ko-KR'))}</span></button>`;
-  }).join('') + (notices().length ? '' : '<p class="muted">새 알림이 없어요.</p>') + '</div>');
+    let action = isEvent ? '일정을 등록했습니다.' : r.kind === 'comment' ? (r.data.replyTo ? '답글을 달았습니다.' : '댓글을 달았습니다.') : '게시글을 올렸습니다.';
+    let slotClass = '', author = nameOf(r.author_id);
+    if (r.kind === 'post_edit_notice') {
+      const { textChanged, mediaChanged, mediaAdded, editorSlot } = r.data;
+      if (editorSlot === 1 || editorSlot === 2) { slotClass = ` post-edit-slot-${editorSlot}`; author = memberName(editorSlot); }
+      const mediaAction = mediaAdded ? '사진·동영상 첨부를 추가했습니다.' : '사진·동영상 첨부를 수정했습니다.';
+      action = textChanged ? (mediaChanged ? `글을 수정하고 ${mediaAction}` : '글을 수정했습니다.') : mediaAction;
+    }
+    return `<button class="notification-item${noticeRead(r.id) ? '' : ' unread'}${slotClass}" data-action="notice-open" data-id="${e(r.id)}"><strong>${e(author)}님이 ${action}</strong><span>${e(title)} · ${e(new Date(r.created_at).toLocaleString('ko-KR'))}</span></button>`;
+  }).join('') + (items.length ? '' : '<p class="muted">새 알림이 없어요.</p>') + '</div>');
 }
 let calendarSyncSequence = 0, upcomingSyncSequence = 0, upcomingDate = '';
+async function changeCalendarMonth(target, focusTitle = false) {
+  state.year = target.getFullYear(); state.month = target.getMonth(); state.day = dateKey(target);
+  render();
+  if (focusTitle) $('[data-action="calendar-open-picker"]')?.focus({ preventScroll: true });
+  if (state.mode === 'live') await syncCalendar();
+}
+
 async function syncCalendar(shouldApply = () => true) {
   const sequence = ++calendarSyncSequence, current = sessionCurrent(), previousStatus = state.loading.calendar;
   const year = state.year, month = state.month;
@@ -659,7 +719,7 @@ async function load(refreshGoogle = false) {
   const current = sessionCurrent();
   if (state.mode === 'demo') {
     await Promise.all([
-      loadArea('records', () => local.list(), rows => { state.records = rows; state.error = ''; state.lastSync = new Date().toISOString(); }),
+      loadArea('records', () => local.list(), rows => { state.records = rows; state.error = ''; }),
       loadArea('notifications', async () => JSON.parse(localStorage.getItem('geonjukong-demo-notification-reads') || '[]'), rows => { state.notificationReads = rows; }),
       loadArea('couple', async () => JSON.parse(localStorage.getItem('geonjukong-demo-couple') || '{}'), couple => { state.couple = couple; }),
       loadFeatures()
@@ -668,7 +728,7 @@ async function load(refreshGoogle = false) {
   else {
     const user = state.user;
     await Promise.all([
-      loadArea('records', () => repository.list(), rows => { state.records = rows; state.error = ''; state.lastSync = new Date().toISOString(); }),
+      loadArea('records', () => repository.list(), rows => { state.records = rows; state.error = ''; }),
       loadArea('notifications', () => repository.notificationReads(), rows => { state.notificationReads = rows.map(r => ({ ...r, user_id: user })); }),
       loadArea('couple', () => repository.coupleSettings(), couple => { state.couple = couple; }),
       loadFeatures(),
@@ -737,10 +797,14 @@ document.addEventListener('click', async event => {
     if (action === 'reload') location.reload();
     if (action === 'edit') { if (!row || !canEdit(row)) throw new Error('작성자만 수정할 수 있어요.'); openEditor(row.kind,row); }
     if (action === 'day') { const repeat = state.day === button.dataset.date; state.day = button.dataset.date; render(); if (repeat) { const list = events().filter(r => eventOnDate(r,state.day) && !r.data.automatic); if (list.length === 1) openEditor('event',list[0]); else if (list.length > 1) dialog('수정할 일정 선택',eventRows(list)); else openEditor('event'); } }
-    if (action === 'month' || action === 'today') {
-      const target = action === 'today' ? new Date() : new Date(state.year,state.month + Number(button.dataset.offset),1);
-      state.year = target.getFullYear(); state.month = target.getMonth(); state.day = action === 'today' ? today : dateKey(target);
-      if (state.mode === 'live') { render(); await syncCalendar(); } render();
+    if (action === 'month' || action === 'today') await changeCalendarMonth(action === 'today' ? new Date() : new Date(state.year, state.month + Number(button.dataset.offset), 1));
+    if (action === 'calendar-open-picker') showCalendarYearPicker();
+    if (action === 'calendar-year-page') showCalendarYearPicker(Number(button.dataset.year));
+    if (action === 'calendar-select-year') showCalendarMonthPicker(Number(button.dataset.year));
+    if (action === 'calendar-select-month') {
+      const year = Number(button.dataset.year), month = Number(button.dataset.month);
+      closeDialog();
+      if (year !== state.year || month !== state.month) await changeCalendarMonth(new Date(year, month, 1), true);
     }
     if (action === 'edit-event') { const record = events().find(r => r.id === button.dataset.id); if (record && !record.data.automatic) openEditor('event',record); }
     if (action === 'delete-event') {
@@ -776,7 +840,8 @@ document.addEventListener('click', async event => {
       openNotices('모든 알림을 읽었어요.');
     }
     if (action === 'notice-open' && notices().some(notice => notice.id === row?.id)) {
-      const target = row.kind === 'comment' ? state.records.find(r => r.id === row.data.postId) : row;
+      const parentId = noticePostId(row);
+      const target = parentId ? state.records.find(r => r.id === parentId) : row;
       if (!target) throw new Error('해당 게시물을 찾을 수 없어요.');
       const isEvent = row.kind === 'event' || row.kind === 'event_notice';
       if (isEvent && !/^\d{4}-\d{2}-\d{2}$/.test(row.data.date || '')) throw new Error('일정 날짜를 확인할 수 없어요.');
@@ -1078,7 +1143,7 @@ async function start(callbackUrl){
     }else{await seed();state.user=localStorage.getItem('geonjukong-demo-person')==='demo-partner'?'demo-partner':'demo-me';}
     if (!current()) return;
     state.records=[]; state.events=[]; state.upcomingEvents=[]; state.notificationReads=[]; state.couple={}; state.profiles=[]; state.bucketItems=[];
-    state.error=''; state.noticeError=''; state.calendarError=''; state.upcomingError=''; state.lastSync=null; homePhotoIndex=null;
+    state.error=''; state.noticeError=''; state.calendarError=''; state.upcomingError=''; homePhotoIndex=null;
     state.loading={records:'loading',couple:'loading'}; state.loadErrors={}; coupleSetupPending=state.mode==='live';
     state.view=views[location.hash.slice(1)]?location.hash.slice(1):'home';
     const loading = load(state.mode === 'live');
@@ -1114,7 +1179,7 @@ setInterval(async()=>{
     state.records=rows;state.notificationReads=noticeReads.map(r=>({...r,user_id:user}));
     state.loading.records='ready'; state.loading.notifications='ready'; delete state.loadErrors.records; delete state.loadErrors.notifications;
     syncNotificationBadge();
-    state.error='';state.lastSync=new Date().toISOString();
+    state.error='';
     if(before!==JSON.stringify([state.records,state.notificationReads,state.couple,state.bucketItems,state.profiles,state.loading,state.events,state.upcomingEvents,state.upcomingError,state.calendarError,state.error,state.noticeError])) pendingRender=true;
     if (state.activePost===postId && oldComments!==JSON.stringify(records('comment').filter(c=>c.data.postId===postId))) pendingCommentPost=postId;
     if (state.mode === 'live' && (Date.now() >= nextCalendarRefresh || upcomingDate !== dateKey())) { nextCalendarRefresh=Date.now()+60000; await Promise.all([state.loading.calendar === 'loading' ? undefined : syncCalendar(current), state.loading.upcoming === 'loading' ? undefined : syncUpcoming(current)]); }

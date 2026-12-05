@@ -6,7 +6,7 @@ import { dateKey } from '../src/core.js';
 test('calendar thumbnails, ordered attachment editing, inline videos and feature entry points are connected', async () => {
   const today = dateKey(), listeners = new Map(), values = new Map([['geonjukong-seeded', '1']]);
   const savedFile = (id, name) => ({ id, name, source: 'local', type: 'image/jpeg', size: 5 });
-  const original = { id: 'post', kind: 'post', author_id: 'demo-me', created_at: new Date().toISOString(), data: { title: 'Photo day', text: 'Our memory', date: today, files: [savedFile('old-a', 'old-a.jpg'), savedFile('old-b', 'old-b.jpg')] } };
+  const original = { id: 'post', kind: 'post', author_id: 'demo-partner', created_at: new Date().toISOString(), data: { title: 'Photo day', text: 'Our memory', date: today, files: [savedFile('old-a', 'old-a.jpg'), savedFile('old-b', 'old-b.jpg')] } };
   const rows = new Map([[original.id, original]]), blobs = new Map();
   const app = { innerHTML: '' }, draft = { innerHTML: '' }, error = { textContent: '' };
   const toast = { textContent: '', classList: { add() {}, remove() {} } };
@@ -35,6 +35,13 @@ test('calendar thumbnails, ordered attachment editing, inline videos and feature
   const { local } = await import('../src/storage.js');
   const originalLocal = { ...local };
   Object.assign(local, { list: async () => [...rows.values()], put: async row => rows.set(row.id, row), file: async id => blobs.get(id), putFile: async (id, blob) => blobs.set(id, { id, blob }) });
+  local.putIfVersion = async (row, version, notice) => {
+    const previous = rows.get(row.id);
+    if ((previous.updated_at || previous.created_at) !== version) return false;
+    rows.set(row.id, row);
+    if (notice) rows.set(notice.id, notice);
+    return true;
+  };
   const click = dataset => listeners.get('click')({ target: { closest: () => ({ dataset }) } });
   const choose = files => listeners.get('change')({ target: { name: 'files', files, value: 'chosen' } });
   try {
@@ -61,11 +68,17 @@ test('calendar thumbnails, ordered attachment editing, inline videos and feature
     assert.match(draft.innerHTML, /<video[^>]*controls playsinline/);
     assert.deepEqual(rows.get('post').data.files.map(file => file.id), ['old-a', 'old-b']);
     const submit = { textContent: 'save', isConnected: true };
-    recordForm = { id: 'record-form', dataset: { kind: 'post', id: 'post' }, values: { title: 'Edited day', text: 'Updated', date: today }, elements: { files: { files: [] } }, querySelector: selector => selector === '[type="submit"]' ? submit : error };
+    recordForm = { id: 'record-form', dataset: { kind: 'post', id: 'post', version: original.created_at }, values: { title: 'Edited day', text: 'Updated', date: today }, elements: { files: { files: [] } }, querySelector: selector => selector === '[type="submit"]' ? submit : error };
     await listeners.get('submit')({ target: recordForm, preventDefault() {} });
     assert.equal(error.textContent, '');
     assert.equal(editor.open, false);
     const updated = rows.get('post');
+    assert.equal(updated.author_id, 'demo-partner');
+    assert.equal(updated.post_text_editor, 1);
+    assert.equal(updated.post_media_editor, 1);
+    const editNotice = [...rows.values()].find(row => row.kind === 'post_edit_notice');
+    assert.equal(editNotice.data.textChanged, true);
+    assert.equal(editNotice.data.mediaAdded, true);
     assert.deepEqual(updated.data.files.map(file => file.name), ['old-b.jpg', 'fourth.png', 'third.jpg', 'clip.mp4']);
     assert.equal(updated.data.files[0].id, 'old-b');
     assert.equal(updated.data.files[2].pickerUri, third.pickerUri);

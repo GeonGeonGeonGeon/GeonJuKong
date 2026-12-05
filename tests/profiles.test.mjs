@@ -70,6 +70,77 @@ test('profile names resolve UUID authors and the other member through email', as
   assert.doesNotMatch(ui.html, /profile-edit/);
 });
 
+test('demo profile changes mark only the partner until they open the latest revision', async () => {
+  const { state, profiles, form, values } = fixture();
+  const save = async () => { await profiles.action('profile-edit', {}); await profiles.submit(form); };
+  const photo = 'data:image/png;base64,YQ==';
+  values.set('geonjukong-demo-profiles', JSON.stringify([{ user_id: 'demo-me', data: { photo } }]));
+  await profiles.load();
+
+  form.elements.name.value = 'New name';
+  await save();
+  state.user = 'demo-partner';
+  assert.equal(profiles.hasUpdate('other'), false);
+
+  state.user = 'demo-me';
+  form.elements.status.value = 'New status';
+  await save();
+  assert.equal(profiles.hasUpdate('demo-me'), false);
+  state.user = 'demo-partner';
+  assert.match(profiles.avatar('other'), /aria-description=.*profile-update-dot/);
+  profiles.open('demo-partner');
+  assert.equal(profiles.hasUpdate('other'), true);
+  profiles.open('other');
+  await profiles.load();
+  assert.doesNotMatch(profiles.avatar('other'), /profile-update-dot/);
+
+  state.user = 'demo-me';
+  await save();
+  state.user = 'demo-partner';
+  assert.equal(profiles.hasUpdate('other'), false);
+
+  state.user = 'demo-me';
+  form.elements.bio.value = 'New introduction';
+  await save();
+  state.user = 'demo-partner';
+  assert.equal(profiles.hasUpdate('other'), true);
+  profiles.open('other');
+
+  state.user = 'demo-me';
+  await profiles.action('profile-edit', {});
+  const originalDocument = globalThis.document;
+  try {
+    globalThis.document = { querySelector: () => null };
+    await profiles.action('profile-remove-photo', {});
+    await profiles.submit(form);
+  } finally { globalThis.document = originalDocument; }
+  state.user = 'demo-partner';
+  assert.equal(state.profiles[0].data.photo, '');
+  assert.equal(profiles.hasUpdate('other'), true);
+});
+
+test('shared profile revisions are unread on first load and viewed separately per account', async () => {
+  const { state, profiles, repository } = fixture('live');
+  const partner = { user_id: 'uuid-partner', data: { bio: 'Introduction' } };
+  repository.profiles = async () => [partner];
+  await profiles.load();
+  assert.equal(profiles.hasUpdate('other'), false);
+
+  repository.profiles = async () => [{ ...partner, profile_revision: 'first' }];
+  await profiles.load();
+  assert.equal(profiles.hasUpdate('other'), true);
+  profiles.open('other');
+  await profiles.load();
+  assert.equal(profiles.hasUpdate('other'), false);
+
+  state.user = 'another-viewer';
+  assert.equal(profiles.hasUpdate('other'), true);
+  state.user = 'uuid-me';
+  repository.profiles = async () => [{ ...partner, profile_revision: 'second' }];
+  await profiles.load();
+  assert.equal(profiles.hasUpdate('other'), true);
+});
+
 test('failed saves keep the editor open and stale loads do not cross accounts', async () => {
   const { state, profiles, repository, ui, form, error, button } = fixture('live');
   repository.saveProfile = async () => { throw new Error('네트워크 오류'); };

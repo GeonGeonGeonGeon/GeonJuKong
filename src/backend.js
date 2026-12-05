@@ -160,7 +160,7 @@ export const repository = {
     const rows = await rest(`bucket_items?id=eq.${encodeURIComponent(id)}${expectedVersion ? `&updated_at=eq.${encodeURIComponent(expectedVersion)}` : ''}`, { method: 'DELETE' });
     if (!rows?.length) throw new Error('목표가 변경되었거나 삭제되었어요. 목록을 새로고침하고 다시 시도해 주세요.');
   },
-  async profiles(options = {}) { return rest('member_profiles?select=user_id,email,data,updated_at', options); },
+  async profiles(options = {}) { return rest('member_profiles', options); },
   async saveProfile(userId, data) {
     data = validateProfile(data);
     const rows = await rest('member_profiles?on_conflict=user_id', { method: 'POST', headers: { Prefer: 'resolution=merge-duplicates,return=representation' }, body: JSON.stringify({ user_id: userId, data }) });
@@ -195,7 +195,7 @@ export const repository = {
   },
   async save(mode, userId, kind, data, existingId, expectedVersion) {
     validateRecord(kind, data);
-    const guardedUpdate = Boolean(existingId && kind === 'post' && data.space === 'board');
+    const guardedUpdate = Boolean(existingId && kind === 'post');
     const conflict = '다른 곳에서 게시글이 수정되었거나 삭제되었어요. 작성한 내용을 복사한 뒤 게시글을 다시 열어 확인해 주세요.';
     if (guardedUpdate && !expectedVersion) throw new Error(conflict);
     if (mode === 'demo') {
@@ -207,10 +207,24 @@ export const repository = {
         if (old && (old.data.postId !== data.postId || old.data.replyTo !== data.replyTo)) throw new Error('답글 대상을 바꿀 수 없습니다.');
         if (!old && data.replyTo && !records.some(row => row.id === data.replyTo && row.kind === 'comment' && row.data.postId === data.postId && !row.data.replyTo)) throw new Error('같은 기록의 댓글에만 답글을 작성할 수 있습니다.');
       }
-      if (existingId && (!old || old.author_id !== userId && kind !== 'event' && !(old.kind === 'post' && old.data.space === 'board' && data.space === 'board'))) throw new Error('작성자만 수정할 수 있습니다.');
+      if (guardedUpdate && !old) throw new Error(conflict);
+      if (existingId && (!old || old.author_id !== userId && !['post', 'event'].includes(kind))) throw new Error('작성자만 수정할 수 있습니다.');
       const updated = guardedUpdate ? new Date(Math.max(Date.now(), Date.parse(old.updated_at || old.created_at) + 1)).toISOString() : new Date().toISOString();
       const row = { id: existingId || crypto.randomUUID(), kind, author_id: old?.author_id || userId, data, created_at: old?.created_at || new Date().toISOString(), updated_at: updated };
-      if (guardedUpdate) { if (!await local.putIfVersion(row, expectedVersion)) throw new Error(conflict); }
+      if (guardedUpdate) {
+        const previousFiles = Array.isArray(old.data.files) ? old.data.files : [];
+        const files = Array.isArray(data.files) ? data.files : [];
+        const textChanged = old.data.title !== data.title || (old.data.text || '') !== (data.text || '') || old.data.date !== data.date;
+        const mediaChanged = JSON.stringify(previousFiles) !== JSON.stringify(files);
+        const editorSlot = userId === 'demo-me' ? 1 : 2;
+        row.post_text_editor = textChanged ? editorSlot : old.post_text_editor;
+        row.post_media_editor = mediaChanged ? editorSlot : old.post_media_editor;
+        const notice = textChanged || mediaChanged ? {
+          id: crypto.randomUUID(), kind: 'post_edit_notice', author_id: userId, parent_id: existingId, created_at: updated,
+          data: { text: 'Post updated', textChanged, mediaChanged, mediaAdded: mediaChanged && files.some(file => !previousFiles.some(previous => previous.id === file.id)), editorSlot }
+        } : undefined;
+        if (!await local.putIfVersion(row, expectedVersion, notice)) throw new Error(conflict);
+      }
       else await local.put(row);
       return row;
     }
@@ -229,7 +243,7 @@ export const repository = {
   },
   async remove(mode, userId, row) {
     if (row.author_id !== userId && row.kind !== 'event') throw new Error('작성자만 삭제할 수 있습니다.');
-    if (mode === 'demo') { await local.remove(row.id); for (const r of await local.list()) if (r.kind === 'comment' && r.data.postId === row.id) await local.remove(r.id); }
+    if (mode === 'demo') { await local.remove(row.id); for (const r of await local.list()) if (r.kind === 'comment' && r.data.postId === row.id || r.kind === 'post_edit_notice' && r.parent_id === row.id) await local.remove(r.id); }
     else { const rows = await rest(`records?id=eq.${encodeURIComponent(row.id)}`, { method: 'DELETE' }); if (!rows?.length) throw new Error('삭제할 수 없는 기록입니다.'); }
   },
   async readAt() { return rest('message_reads?select=*'); },

@@ -1,0 +1,112 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Shared edit browser verification</title>
+<pre id="result">Running browser verification</pre>
+<iframe src="/?selfcheck=1#memories" width="800" height="750"></iframe>
+<script type="module">
+const output = document.querySelector('#result');
+const frame = document.querySelector('iframe');
+const app = frame.contentWindow;
+const { local } = await import('/src/storage.js');
+const report = [];
+const mark = message => { report.push('PASS ' + message); output.textContent = report.join('\n'); };
+const assert = (value, message) => { if (!value) throw new Error(message); };
+const query = selector => frame.contentDocument.querySelector(selector);
+async function until(test, message) {
+  for (let i = 0; i < 150; i++) {
+    const result = await test();
+    if (result) return result;
+    await new Promise(resolve => setTimeout(resolve, 50));
+  }
+  throw new Error(message);
+}
+async function click(selector) {
+  (await until(() => query(selector), 'Missing control ' + selector)).click();
+}
+function change(element, value, type) {
+  element.value = value;
+  element.dispatchEvent(new app.Event(type, { bubbles: true }));
+}
+async function switchTo(person) {
+  await click('[data-view="settings"]');
+  const select = await until(() => query('#demo-person'), 'Demo account switch missing');
+  change(select, person, 'change');
+  await until(() => query('#demo-person') !== select && query('#demo-person')?.value === person, 'Account did not switch');
+  await click('[data-view="memories"]');
+}
+const title = 'Shared edit demo ' + crypto.randomUUID();
+const post = async () => (await local.list()).find(row => row.kind === 'post' && row.data.title === title);
+const edits = async id => (await local.list()).filter(row => row.kind === 'post_edit_notice' && row.parent_id === id);
+const item = id => '#editor [data-action="notice-open"][data-id="' + id + '"]';
+const detail = slot => '#editor .post-edit-badge.post-edit-slot-' + slot;
+try {
+  await click('[data-action="new"][data-kind="post"]');
+  await until(() => query('#record-form [name="title"]'), 'New post editor missing');
+  change(query('#record-form [name="title"]'), title, 'input');
+  change(query('#record-form [name="text"]'), 'Original text', 'input');
+  await click('#record-form button[type="submit"]');
+  const original = await until(post, 'Original post was not saved');
+  assert(original.author_id === 'demo-me', 'Unexpected original author');
+  await until(() => !query('#editor').open, 'Create dialog remained open');
+
+  await switchTo('demo-partner');
+  await click('.title-button[data-id="' + original.id + '"]');
+  assert(!query('#editor [data-action="delete"]'), 'Other author can delete the post');
+  await click('#editor [data-action="edit"]');
+  const text = await until(() => query('#record-form [name="text"]'), 'Shared edit form missing');
+  change(text, 'Edited by the partner', 'input');
+  const textEdit = await until(async () => (await edits(original.id)).find(row => row.data.textChanged), 'Partner text edit notice not committed');
+  assert(textEdit.author_id === 'demo-partner' && textEdit.data.editorSlot === 2, 'Wrong text edit attribution');
+  mark('Other account can edit the post and create a text edit notice through IndexedDB');
+
+  const fileInput = query('#record-form [name="files"]');
+  const png = Uint8Array.from(atob('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aHB0AAAAASUVORK5CYII='), char => char.charCodeAt(0));
+  const transfer = new app.DataTransfer();
+  transfer.items.add(new app.File([png], 'verification.png', { type: 'image/png' }));
+  fileInput.files = transfer.files;
+  fileInput.dispatchEvent(new app.Event('change', { bubbles: true }));
+  const photoEdit = await until(async () => (await edits(original.id)).find(row => row.data.mediaAdded), 'Photo addition notice not committed');
+  const added = await post();
+  assert(added.author_id === original.author_id && added.post_text_editor === 2 && added.post_media_editor === 2, 'Wrong author or edit slots');
+  assert(added.data.files.length === 1 && (await local.file(added.data.files[0].id)).blob.size > 0, 'Photo blob missing from IndexedDB');
+  await click('#editor [data-action="close"]');
+  await until(() => !query('#editor').open, 'Autosave did not finish on close');
+  await click('[data-action="notice-list"]');
+  assert(!query(item(textEdit.id)) && !query(item(photoEdit.id)), 'Editor got their own notices');
+  await click('#editor [data-action="close"]');
+  mark('Photo addition persists the image and an independent notice for the other account');
+
+  await switchTo('demo-me');
+  await click('[data-action="notice-list"]');
+  const notice = await until(() => query(item(photoEdit.id)), 'Photo notice not shown to recipient');
+  assert(notice.classList.contains('unread') && query(item(textEdit.id))?.classList.contains('unread'), 'Edit notices were not independently unread');
+  await click(item(photoEdit.id));
+  const pink = await until(() => query(detail(2)), 'Pink editor label missing');
+  assert(app.getComputedStyle(pink).backgroundColor === 'rgb(252, 238, 244)', 'Wrong pink color');
+  assert(query('#editor .post-text')?.textContent === 'Edited by the partner', 'Notice opened the wrong post');
+  await click('[data-action="notice-list"]');
+  assert(!query(item(photoEdit.id))?.classList.contains('unread') && query(item(textEdit.id))?.classList.contains('unread'), 'Opening one notice marked an unrelated notice read');
+  await click('#editor [data-action="close"]');
+  mark('Recipient can open the modified post and mark only the selected pink notice as read');
+
+  const { repository } = await import('/src/backend.js');
+  const version = added.updated_at;
+  const outcomes = await Promise.allSettled([
+    repository.save('demo', 'demo-me', 'post', { ...added.data, text: 'Edited by the first account' }, original.id, version),
+    repository.save('demo', 'demo-partner', 'post', { ...added.data, text: 'Stale text' }, original.id, version)
+  ]);
+  assert(outcomes[0].status === 'fulfilled' && outcomes[1].status === 'rejected', 'The stale concurrent write was not rejected');
+  assert((await edits(original.id)).length === 3, 'A stale write generated a notice');
+  await click('[data-action="refresh"]');
+  await until(() => query('.memory-excerpt[data-id="' + original.id + '"]')?.textContent === 'Edited by the first account', 'Updated post not visible');
+  await click('.title-button[data-id="' + original.id + '"]');
+  const blue = await until(() => query(detail(1)), 'Blue editor label missing');
+  assert(app.getComputedStyle(blue).backgroundColor === 'rgb(234, 246, 253)', 'Wrong blue color');
+  assert(query(detail(2)), 'Text edit lost the other account photo attribution');
+  mark('Concurrent writes preserve the first save and separate blue text and pink photo attribution');
+  output.dataset.status = 'pass';
+} catch (error) {
+  output.dataset.status = 'fail';
+  output.textContent += '\nFAIL ' + error.message;
+}
+</script>

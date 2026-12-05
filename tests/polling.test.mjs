@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { dateKey } from '../src/core.js';
 
-test('shared polling refreshes settings, reads, calendar and comments without losing a draft', async () => {
+test('shared polling refreshes settings, reads, calendar, comments and profiles without losing a draft', async () => {
   const realInterval = globalThis.setInterval, realNow = Date.now;
   let tick, clock = realNow(), calendarCalls = 0;
   globalThis.setInterval = fn => { tick = fn; return 0; };
@@ -26,8 +26,8 @@ test('shared polling refreshes settings, reads, calendar and comments without lo
   const { repository } = await import('../src/backend.js');
   const { google } = await import('../src/google.js');
   const post = { id: 'post', kind: 'post', author_id: 'two', created_at: '2026-01-01T00:00:00Z', data: { title: 'shared', date: '2026-01-01', text: 'text' } };
-  let rows = [post], read = false, startDate = '2020-01-01';
-  Object.assign(repository, { members: async () => [{ email: 'one@example.com' }, { email: 'two@example.com' }], list: async () => rows, profiles: async () => [], bucketItems: async () => [], readAt: async () => [], notificationReads: async () => read ? [{ record_id: 'post' }] : [], coupleSettings: async () => ({ startDate }) });
+  let rows = [post], read = false, startDate = '2020-01-01', profileRows = [];
+  Object.assign(repository, { members: async () => [{ email: 'one@example.com' }, { email: 'two@example.com' }], list: async () => rows, profiles: async () => profileRows, bucketItems: async () => [], readAt: async () => [], notificationReads: async () => read ? [{ record_id: 'post' }] : [], coupleSettings: async () => ({ startDate }) });
   google.prepare = async () => {};
   google.restore = async () => {};
   const event = title => [{ id: 'event', data: { title, date: dateKey(), time: '' } }];
@@ -42,6 +42,20 @@ test('shared polling refreshes settings, reads, calendar and comments without lo
     assert.doesNotMatch(app.innerHTML, /notification-dot/);
     assert.equal(calendarCalls, 2);
     assert.match(app.innerHTML, /new event/);
+
+    assert.doesNotMatch(app.innerHTML, /profile-update-dot/);
+    profileRows = [{ user_id: 'two', email: 'two@example.com', data: { status: 'New status' }, profile_revision: 'new-revision' }];
+    await tick();
+    assert.match(app.innerHTML, /data-view="settings"[^>]*aria-description="[^"]+"[^>]*>.*?class="profile-update-dot"/);
+    assert.match(app.innerHTML, /data-id="two"[^>]*aria-description="[^"]+"[^>]*>[^<]*<span class="profile-update-dot"/);
+    const click = dataset => listeners.get('click')({ target: { closest: () => ({ dataset }) } });
+    await click({ action: 'profile-open', id: 'two' });
+    assert.match(editor.innerHTML, /New status/);
+    await click({ action: 'close' });
+    await click({ view: 'settings' });
+    assert.doesNotMatch(app.innerHTML, /profile-update-dot/);
+    await click({ view: 'calendar' });
+
     await listeners.get('click')({ target: { closest: () => ({ dataset: { action: 'open-post', id: 'post' } }) } });
     assert.equal(editor.open, true);
     editor.scrollTop = 142;

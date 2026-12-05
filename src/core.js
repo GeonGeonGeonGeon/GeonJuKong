@@ -5,8 +5,11 @@ export function dateKey(date = new Date()) {
 }
 export function monthGrid(year, month) {
   const first = new Date(year, month, 1);
-  const start = new Date(year, month, 1 - first.getDay());
-  return Array.from({ length: 42 }, (_, i) => { const d = new Date(start); d.setDate(start.getDate() + i); return { key: dateKey(d), day: d.getDate(), current: d.getMonth() === month }; });
+  const leadingDays = first.getDay();
+  const daysInMonth = new Date(year, month + 1, 0).getDate();
+  const cellCount = Math.ceil((leadingDays + daysInMonth) / 7) * 7;
+  const start = new Date(year, month, 1 - leadingDays);
+  return Array.from({ length: cellCount }, (_, i) => { const d = new Date(start); d.setDate(start.getDate() + i); return { key: dateKey(d), day: d.getDate(), current: d.getMonth() === month }; });
 }
 export function validateRecord(kind, data) {
   if (!kinds.includes(kind)) throw new Error('지원하지 않는 기록입니다.');

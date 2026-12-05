@@ -1,11 +1,12 @@
 # GeonJuKong
 
-기존 게시글·일정 수정은 입력을 멈춘 뒤 약 0.3초 후 자동 저장됩니다. 게시글 첨부 추가·삭제·순서 변경도 반영되며, 수정창의 닫기·뒤로 가기는 남은 저장을 기다립니다. 저장 실패나 입력 오류가 있으면 창을 유지하고 오류와 재시도를 표시합니다. 새 글·일정 등록은 기존 저장 버튼을 사용합니다.
+기존 게시글·일정 수정은 입력을 멈춘 뒤 약 0.3초 후 자동 저장됩니다. 두 사람 모두 공유 게시글의 글과 첨부를 수정할 수 있습니다. 글과 첨부에는 각각 마지막 수정자의 이름을 표시하며, 첫 번째 계정(slot 1)은 연한 하늘색, 두 번째 계정(slot 2)은 연한 분홍색을 사용합니다. 수정창의 닫기·뒤로 가기는 남은 저장을 기다립니다. 저장 실패나 입력 오류가 있으면 창을 유지하고 오류와 재시도를 표시합니다. 새 글·일정 등록은 기존 저장 버튼을 사용합니다.
 
 버킷리스트와 프로필을 기존 서버에서 사용하려면 Supabase SQL Editor에서 다음 두 파일을 한 번씩 실행하세요. 새 프로젝트의 `supabase/schema.sql`에는 포함되어 있습니다.
 
 - `supabase/migrations/20261103_bucket_list.sql`
 - `supabase/migrations/20261103_profiles.sql`
+- `supabase/migrations/20261201_profile_revision.sql` (프로필 변경 레드닷)
 
 버킷리스트는 두 사람이 함께 추가·수정·삭제하고 달성일을 기록합니다. 프로필은 설정에서 사진·상태메시지·자기소개를 편집하며 아바타를 누르면 볼 수 있습니다. 프로필은 본인만 수정할 수 있습니다. 체험 모드 프로필은 이 브라우저의 localStorage, 버킷리스트와 첨부는 IndexedDB에 저장됩니다.
 
@@ -84,7 +85,7 @@ iOS 설치형 앱도 iOS 15 이상에서 사진 선택창에 선택 순서 번�
 
 기존 프로젝트에는 `supabase/migrations/20261029_google_credentials.sql`과 `supabase/migrations/20261029_shared_features.sql`을 순서대로 적용합니다. 새 프로젝트에는 `supabase/schema.sql`을 실행한 뒤 `supabase/migrations/20261029_google_credentials.sql`을 적용합니다. `supabase/functions/google-auth`를 Edge Function으로 배포하고 서버 비밀값에 `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, 32바이트 무작위 키를 Base64로 인코딩한 `GOOGLE_TOKEN_ENCRYPTION_KEY`, 앱의 정확한 origin을 쉼표로 구분한 `GOOGLE_AUTH_ORIGINS`를 설정하세요. Capacitor 사용 시 해당 앱 origin도 포함합니다. 키와 client secret은 클라이언트 코드나 저장소에 넣지 마세요. 암호화 키를 잃거나 바꾸면 기존 갱신 토큰은 복호화할 수 없어 재인증이 필요합니다.
 
-`members` 테이블은 slot 1·2만 허용하며 클라이언트에서 수정할 수 없습니다. RLS가 두 이메일과 Google 제공자를 확인하고, 글 수정·삭제는 작성자만 허용합니다. Google Calendar 일정은 캘린더의 편집 권한을 가진 두 사람이 모두 편집할 수 있습니다. 이메일을 바꿀 때는 관리자가 SQL Editor에서 명시적으로 수정합니다.
+`members` 테이블은 slot 1·2만 허용하며 클라이언트에서 수정할 수 없습니다. RLS가 두 이메일과 Google 제공자를 확인합니다. 게시글 수정은 두 사람 모두 할 수 있고, 삭제는 작성자만 할 수 있습니다. Google Calendar 일정은 캘린더의 편집 권한을 가진 두 사람이 모두 편집할 수 있습니다. 이메일을 바꿀 때는 관리자가 SQL Editor에서 명시적으로 수정합니다.
 
 ### 2. Google Cloud와 OAuth
 
@@ -130,7 +131,7 @@ API 연결 권한은 `openid`, `email`, `profile`, `calendar.events`, `drive.fil
 
 ### 5. 앱 내 알림
 
-게시물·댓글·답글과 앱에서 직접 추가한 일정의 알림을 표시합니다. 기존 프로젝트에는 `supabase/migrations/20261031_activity_notifications.sql`을 적용하세요. 채팅 탭과 새 채팅 전송은 제거되었으며 기존 메시지 데이터와 서버 테이블은 보존됩니다. 채팅용 Web Push 신규 구독 UI는 제공하지 않습니다.
+게시물·댓글·답글과 앱에서 직접 추가한 일정의 알림을 표시합니다. 게시글의 글 수정, 첨부 추가·삭제·순서 변경은 같은 방식으로 상대방에게 알립니다. 기존 프로젝트에는 `supabase/migrations/20261031_activity_notifications.sql`에 이어 `supabase/migrations/20261201_shared_post_edits.sql`을 적용하세요. 채팅 탭과 새 채팅 전송은 제거되었으며 기존 메시지 데이터와 서버 테이블은 보존됩니다. 채팅용 Web Push 신규 구독 UI는 제공하지 않습니다.
 
 공유 모드에서 미확인 알림이 있으면 동기화 시 홈 화면의 앱 아이콘 배지를 켜고, 알림을 모두 읽거나 로그아웃하면 해제합니다. 체험 모드의 샘플 알림은 홈 화면 배지에 반영하지 않습니다. 알림 목록을 열기만 해서는 읽음 처리하지 않습니다. iOS는 빨간 숫자 `1` 배지, Android는 런처·사용자 설정에 따른 점 또는 숫자로 표시됩니다. Android에서는 배지를 위해 소리 없는 ‘확인하지 않은 알림이 있어요’ 알림도 표시합니다. OS 알림·배지 권한을 허용해야 하며, 웹앱은 Badging API를 지원하는 설치 환경에서만 동작합니다. 네이티브 변경은 새로 빌드한 앱을 설치해야 적용됩니다. 앱이 종료되거나 백그라운드에 있는 동안 새 변경을 받는 네이티브 푸시는 포함하지 않아, 새 알림은 앱 실행 중 동기화할 때 반영됩니다.
 

@@ -125,12 +125,14 @@ test('앱 체험 흐름: 일기 제거, 사진 없는 게시글·댓글·일정�
   const originalInterval=globalThis.setInterval;globalThis.setInterval=()=>0;
   const {local}=await import('../src/storage.js');
   local.list=async()=>[...rows.values()];local.put=async row=>rows.set(row.id,row);local.remove=async id=>rows.delete(id);local.putFile=async(id,blob)=>files.set(id,{id,blob});local.file=async id=>files.get(id);
+  local.putIfVersion=async(row,version,notice)=>{const old=rows.get(row.id);if((old?.updated_at||old?.created_at)!==version)return false;rows.set(row.id,row);if(notice)rows.set(notice.id,notice);return true;};
   const originalFormData=globalThis.FormData;
   globalThis.FormData=class{constructor(form){this.values=Object.entries(form._data||{});}get(k){return this.values.find(([name])=>name===k)?.[1];}[Symbol.iterator](){return this.values[Symbol.iterator]();}};
   function click(dataset){return listeners.get('click')({target:{closest(){return {dataset};}}});}
   async function submit(kind,data,id=''){
     const error={textContent:''},button={textContent:'저장',disabled:false,isConnected:true};
-    const form={id:'record-form',dataset:{kind,id},_data:data,elements:{files:{files:[]}},querySelector(selector){return selector==='[type="submit"]'?button:error;}};
+    const old=rows.get(id);
+    const form={id:'record-form',dataset:{kind,id,version:old?.updated_at||old?.created_at},_data:data,elements:{files:{files:[]}},querySelector(selector){return selector==='[type="submit"]'?button:error;}};
     await listeners.get('submit')({target:form,preventDefault(){}});return error.textContent;
   }
   try{
@@ -211,7 +213,7 @@ test('앱 체험 흐름: 일기 제거, 사진 없는 게시글·댓글·일정�
     await click({view:'bucket'});assert.match(app.innerHTML,/OUR BUCKET LIST/);
     assert.match(app.innerHTML,/data-action="bucket-new"/);
     await listeners.get('change')({target:{id:'demo-person',value:'demo-partner'}});
-    assert.match(await submit('post',{title:'몰래 수정',text:'우리의 기록',date:'2026-10-26'},post.id),/작성자만/);assert.equal(rows.get(post.id).data.title,'사진 없는 추억');
+    assert.equal(await submit('post',{title:'함께 수정',text:'우리의 기록',date:'2026-10-26'},post.id),'');assert.equal(rows.get(post.id).data.title,'함께 수정');
     const {repository}=await import('../src/backend.js');await assert.rejects(repository.remove('demo','demo-partner',post),/작성자만/);
     await assert.rejects(repository.save('demo','demo-partner','comment',{text:'일기 댓글 추가',postId:'legacy-diary'}),/댓글을 작성할 기록이 없습니다/);
     const ownPost=[...rows.values()].find(r=>r.kind==='post'&&r.author_id==='demo-partner');

@@ -19,7 +19,7 @@ async function transaction(store, mode, action) {
 export const local = {
   list: () => transaction('records', 'readonly', s => s.getAll()),
   put: row => transaction('records', 'readwrite', s => s.put(row)),
-  async putIfVersion(row, version) {
+  async putIfVersion(row, version, notice) {
     const database = await db();
     return new Promise((resolve, reject) => {
       const tx = database.transaction('records', 'readwrite');
@@ -30,6 +30,7 @@ export const local = {
         const current = request.result;
         if (current && (current.updated_at || current.created_at) === version) {
           store.put(row);
+          if (notice) store.add(notice);
           saved = true;
         }
       };

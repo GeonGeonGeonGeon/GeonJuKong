@@ -65,7 +65,20 @@ test('reply validation rejects malformed targets', () => {
   for (const replyTo of ['', {}, 'post']) assert.throws(() => validateRecord('comment', { text: 'reply', postId: 'post', replyTo }));
   assert.equal(validateRecord('comment', { text: 'reply', postId: 'post', replyTo: 'root' }).replyTo, 'root');
 });
-test('달력은 일요일부터 시작하며 윤년 2월 29일을 포함한다',()=>{const days=monthGrid(2024,1);assert.equal(days.length,42);assert.equal(days[0].key,'2024-01-28');assert.equal(days.filter(d=>d.current).length,29);assert.ok(days.some(d=>d.key==='2024-02-29'));});
+test('달력은 첫날이 속한 일요일부터 마지막 날이 속한 토요일까지만 표시한다', () => {
+  for (const [year, month, weeks, first, last, daysInMonth] of [
+    [2026, 1, 4, '2026-02-01', '2026-02-28', 28],
+    [2024, 1, 5, '2024-01-28', '2024-03-02', 29],
+    [2026, 7, 6, '2026-07-26', '2026-09-05', 31],
+    [2026, 11, 5, '2026-11-29', '2027-01-02', 31]
+  ]) {
+    const days = monthGrid(year, month);
+    assert.equal(days.length, weeks * 7);
+    assert.equal(days[0].key, first);
+    assert.equal(days.at(-1).key, last);
+    assert.equal(days.filter(d => d.current).length, daysInMonth);
+  }
+});
 test('12월에서 다음 해로 이동하고 월말과 윤년을 처리한다',()=>{assert.equal(nextDay('2024-02-28'),'2024-02-29');assert.equal(nextDay('2025-12-31'),'2026-01-01');assert.equal(dateKey(new Date(2026,0,1)),'2026-01-01');});
 test('빈 내용과 잘못된 날짜/시간 및 부모 없는 댓글을 거부한다',()=>{for(const[kind,data]of[['diary',{text:' ',date:'2026-10-26'}],['post',{title:'제목',date:'2026-02-30'}],['event',{title:'약속',date:'2026-10-26',time:'25:00'}],['comment',{text:'댓글'}],['message',{text:'x'.repeat(10001)}]])assert.throws(()=>validateRecord(kind,data));});
 test('게시글, 댓글과 메시지의 정상 입력을 받는다',()=>{for(const[kind,data]of[['post',{title:'오늘도 좋아',date:'2026-10-26'}],['comment',{text:'좋아',postId:'123'}],['message',{text:'안녕'}]])assert.deepEqual(validateRecord(kind,data),data);});

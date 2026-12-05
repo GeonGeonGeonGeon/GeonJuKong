@@ -1,0 +1,273 @@
+<div id="promise-editor-preview" class="viz-carousel viz-dotted-background" aria-label="우리의 약속 추가 시안" data-previous-label="이전 시안" data-next-label="다음 시안">
+  <section data-variant="검색형" aria-label="장소를 바로 검색하는 시안"></section>
+  <section data-variant="한 줄 목록형" aria-label="장소를 한 줄에서 고르는 시안" hidden></section>
+  <section data-variant="지도 카드형" aria-label="장소를 지도 카드에서 확인하는 시안" hidden></section>
+</div>
+
+<style>
+  #promise-editor-preview > section {
+    box-sizing: border-box;
+    min-height: 558px;
+    padding: 26px 14px;
+  }
+  #promise-editor-preview .promise-mock {
+    --sheet: light-dark(#f8f4ee, #26211d);
+    --field: light-dark(#fffcf8, #302923);
+    --ink: light-dark(#292521, #f8eee3);
+    --muted: light-dark(#695d51, #c9baab);
+    --line: light-dark(#ded6cd, #52463c);
+    --active: light-dark(#ede3d7, #43372e);
+    --solid: light-dark(#292521, #e9dac9);
+    --inverse: light-dark(#fffaf3, #2a231d);
+    color-scheme: light dark;
+    box-sizing: border-box;
+    max-width: 400px;
+    margin-inline: auto;
+    padding: 22px;
+    border: 1px solid var(--line);
+    border-radius: 22px;
+    background: var(--sheet);
+    color: var(--ink);
+    font: 400 14px/1.45 system-ui, "Malgun Gothic", sans-serif;
+    text-align: start;
+  }
+  #promise-editor-preview .promise-mock *, #promise-editor-preview .promise-mock *::before { box-sizing: border-box; }
+  #promise-editor-preview .mock-heading {
+    margin: 0 0 17px;
+    padding-bottom: 14px;
+    border-bottom: 1px solid var(--line);
+    font: 600 21px/1.35 system-ui, "Malgun Gothic", sans-serif;
+    letter-spacing: -.04em;
+  }
+  #promise-editor-preview .mock-form { display: grid; gap: 13px; }
+  #promise-editor-preview .mock-label, #promise-editor-preview .mock-legend { display: block; margin: 0 0 6px; padding: 0; color: var(--muted); font-size: 12px; font-weight: 600; }
+  #promise-editor-preview .mock-control, #promise-editor-preview .mock-button {
+    min-height: 42px;
+    margin: 0;
+    border: 1px solid var(--line);
+    border-radius: 9px;
+    background: var(--field);
+    color: var(--ink);
+    font: inherit;
+  }
+  #promise-editor-preview .mock-control { display: block; width: 100%; min-width: 0; padding: 8px 11px; font-size: 16px; }
+  #promise-editor-preview .mock-control::placeholder { color: var(--muted); }
+  #promise-editor-preview .mock-button { padding: 8px 12px; }
+  #promise-editor-preview .mock-button:hover { background: var(--active); }
+  #promise-editor-preview .mock-button:focus-visible, #promise-editor-preview .mock-control:focus-visible,
+  #promise-editor-preview .mock-choice input:focus-visible + span { outline: 2px solid var(--solid); outline-offset: 2px; }
+  #promise-editor-preview .mock-target { min-inline-size: 0; margin: 0; padding: 0; border: 0; }
+  #promise-editor-preview .mock-choices { display: grid; grid-template-columns: .84fr 1fr 1fr; gap: 5px; }
+  #promise-editor-preview .mock-choice { position: relative; }
+  #promise-editor-preview .mock-choice input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; }
+  #promise-editor-preview .mock-choice span {
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    gap: 5px;
+    min-height: 42px;
+    height: 100%;
+    padding: 4px 5px;
+    border: 1px solid var(--line);
+    border-radius: 9px;
+    background: var(--field);
+    color: var(--ink);
+    font-size: 12px;
+    text-align: center;
+  }
+  #promise-editor-preview .mock-choice span::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--tone); flex: none; }
+  #promise-editor-preview .mock-choice input:checked + span { background: var(--active); border-color: var(--tone); font-weight: 700; }
+  #promise-editor-preview .mock-place { position: relative; min-width: 0; }
+  #promise-editor-preview .mock-search { position: relative; }
+  #promise-editor-preview .mock-search > i, #promise-editor-preview .mock-search > svg { position: absolute; inset: 12px auto auto 11px; color: var(--muted); pointer-events: none; }
+  #promise-editor-preview .mock-search input { padding-inline-start: 36px; }
+  #promise-editor-preview .mock-place-button { display: flex; align-items: center; gap: 8px; width: 100%; text-align: start; }
+  #promise-editor-preview .mock-place-button .mock-value { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+  #promise-editor-preview .mock-icon { width: 16px; height: 16px; flex: none; }
+  #promise-editor-preview .mock-results {
+    position: absolute;
+    z-index: 1;
+    inset: calc(100% + 4px) 0 auto;
+    padding: 4px;
+    border: 1px solid var(--line);
+    border-radius: 12px;
+    background: var(--field);
+    box-shadow: 0 8px 20px light-dark(#29252115, #0005);
+  }
+  #promise-editor-preview .mock-result { display: block; width: 100%; border-color: transparent; text-align: start; }
+  #promise-editor-preview .mock-result[aria-pressed="true"] { background: var(--active); font-weight: 600; }
+  #promise-editor-preview .mock-empty { margin: 0; padding: 10px; color: var(--muted); }
+  #promise-editor-preview .mock-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: 8px; margin-top: 3px; padding-top: 12px; border-top: 1px solid var(--line); }
+  #promise-editor-preview .mock-primary { background: var(--solid); border-color: var(--solid); color: var(--inverse); font-weight: 600; }
+  #promise-editor-preview .mock-primary:hover { background: var(--ink); }
+  #promise-editor-preview .mock-status { min-height: 17px; margin: -5px 0 0; color: var(--muted); font-size: 12px; text-align: end; }
+  #promise-editor-preview .mock-list .mock-form { gap: 0; }
+  #promise-editor-preview .mock-list .mock-heading { margin-bottom: 0; }
+  #promise-editor-preview .mock-list .mock-row { display: grid; grid-template-columns: 76px minmax(0,1fr); align-items: center; gap: 8px; min-height: 58px; padding: 7px 0; border-bottom: 1px solid var(--line); }
+  #promise-editor-preview .mock-list .mock-label { margin: 0; }
+  #promise-editor-preview .mock-list .mock-control, #promise-editor-preview .mock-list .mock-place-button { border-color: transparent; background: transparent; }
+  #promise-editor-preview .mock-list .mock-control:hover, #promise-editor-preview .mock-list .mock-place-button:hover { background: var(--active); }
+  #promise-editor-preview .mock-list .mock-target { padding: 10px 0; border-bottom: 1px solid var(--line); }
+  #promise-editor-preview .mock-list .mock-legend { float: left; width: 76px; margin: 0 8px 0 0; padding-top: 5px; }
+  #promise-editor-preview .mock-list .mock-choice span { min-height: 44px; }
+  #promise-editor-preview .mock-list .mock-actions { margin-top: 6px; border: 0; }
+  #promise-editor-preview .mock-list .mock-status { margin-top: 7px; }
+  #promise-editor-preview .mock-map .mock-place-button { display: grid; grid-template-columns: minmax(0,1fr) auto; gap: 0; overflow: hidden; padding: 0; }
+  #promise-editor-preview .mock-map .mock-results { inset: auto 0 calc(100% + 4px); }
+  #promise-editor-preview .mock-map-mark {
+    grid-column: 1 / -1;
+    min-height: 66px;
+    display: grid;
+    place-items: center;
+    color: light-dark(#4e6653, #b5cfb6);
+    background-color: light-dark(#e9eee4, #313e32);
+    background-image: repeating-linear-gradient(0deg, transparent 0 15px, light-dark(#dce4d8, #3b483d) 15px 16px), repeating-linear-gradient(90deg, transparent 0 15px, light-dark(#dce4d8, #3b483d) 15px 16px);
+  }
+  #promise-editor-preview .mock-map-mark > svg { width: 28px; height: 28px; }
+  #promise-editor-preview .mock-map .mock-value, #promise-editor-preview .mock-map-action { padding: 10px; }
+  #promise-editor-preview .mock-map-action { color: var(--muted); font-size: 12px; }
+  #promise-editor-preview .mock-map .mock-primary { flex: 1; }
+  #promise-editor-preview [hidden] { display: none !important; }
+  @media (max-width: 360px) {
+    #promise-editor-preview > section { padding-inline: 8px; }
+    #promise-editor-preview .promise-mock { padding: 17px; }
+    #promise-editor-preview .mock-list .mock-row { grid-template-columns: 64px minmax(0,1fr); }
+    #promise-editor-preview .mock-list .mock-legend { width: 64px; }
+    #promise-editor-preview .mock-list .mock-choice span::before { display: none; }
+  }
+  @media (pointer: coarse) {
+    #promise-editor-preview .mock-control, #promise-editor-preview .mock-button, #promise-editor-preview .mock-choice span { min-height: 44px; }
+  }
+</style>
+
+<script>
+  (() => {
+    const root = document.getElementById('promise-editor-preview');
+    const places = ['서울숲', '성수동 카페', '연남동 책방'];
+    const targets = [
+      ['공용', 'light-dark(#8a745c, #ae9274)'],
+      ['내 일정', 'light-dark(#687c89, #97aebc)'],
+      ['상대 일정', 'light-dark(#966b6b, #c29191)'],
+    ];
+    const icon = name => `<i class="mock-icon" data-lucide="${name}" aria-hidden="true"></i>`;
+
+    function mount(stage, kind, index) {
+      const id = `promise-mock-${index}`;
+      const search = kind === 'search';
+      const map = kind === 'map';
+      const initialPlace = map ? places[0] : '';
+      stage.innerHTML = `
+        <article class="promise-mock mock-${kind}" aria-labelledby="${id}-heading">
+          <h2 id="${id}-heading" class="mock-heading">우리의 약속</h2>
+          <form class="mock-form">
+            <label class="mock-row"><span class="mock-label">날짜</span><input class="mock-control" name="date" type="date" value="2026-12-12" required></label>
+            <label class="mock-row"><span class="mock-label">제목</span><input class="mock-control" name="title" value="주말 산책" placeholder="약속 이름" maxlength="120" required></label>
+            <fieldset class="mock-target">
+              <legend class="mock-legend">누구의 일정인가요?</legend>
+              <div class="mock-choices">
+                ${targets.map(([label, tone], choice) => `<label class="mock-choice" style="--tone:${tone}"><input type="radio" name="target" value="${choice}" ${choice === 0 ? 'checked' : ''}><span>${label}</span></label>`).join('')}
+              </div>
+            </fieldset>
+            <div class="mock-place mock-row">
+              ${search ? `<label for="${id}-place" class="mock-label">장소</label>` : `<span id="${id}-place" class="mock-label">장소</span>`}
+              ${search ? `<div class="mock-search">${icon('search')}<input class="mock-control mock-place-input" id="${id}-place" type="search" autocomplete="off" placeholder="지도에서 장소 검색" aria-controls="${id}-results"></div>` : `
+                <button type="button" class="mock-button mock-place-button" aria-labelledby="${id}-place ${id}-value" aria-expanded="false" aria-controls="${id}-results">
+                  ${map ? `<span class="mock-map-mark" aria-hidden="true">${icon('map-pinned')}</span>` : icon('map-pin')}
+                  <span class="mock-value" id="${id}-value"></span>${map ? '<span class="mock-map-action">예시 지도</span>' : icon('chevron-right')}
+                </button>`}
+              <div class="mock-results" id="${id}-results" aria-label="예시 장소" role="group" hidden>
+                ${places.map(place => `<button type="button" class="mock-button mock-result" aria-pressed="false">${place}</button>`).join('')}
+                <p class="mock-empty" hidden>일치하는 예시 장소가 없어요.</p>
+              </div>
+            </div>
+            <div class="mock-actions">
+              <button type="reset" class="mock-button">취소</button>
+              <button type="submit" class="mock-button mock-primary">약속 추가</button>
+            </div>
+            <p class="mock-status" role="status"></p>
+          </form>
+        </article>`;
+
+      const panel = stage.querySelector('.promise-mock');
+      const form = panel.querySelector('form');
+      const placeField = form.querySelector('.mock-place');
+      const input = form.querySelector('.mock-place-input');
+      const trigger = input || form.querySelector('.mock-place-button');
+      const results = form.querySelector('.mock-results');
+      const choices = [...results.querySelectorAll('button')];
+      const empty = results.querySelector('.mock-empty');
+      const status = form.querySelector('.mock-status');
+      let selectedPlace = initialPlace;
+      let returningFocus = false;
+
+      function setResults(open) {
+        results.hidden = !open;
+        if (!search) trigger.setAttribute('aria-expanded', String(open));
+        if (!open) return;
+        const query = input && input.value !== selectedPlace ? input.value.trim() : '';
+        choices.forEach(choice => { choice.hidden = !choice.textContent.includes(query); });
+        empty.hidden = choices.some(choice => !choice.hidden);
+      }
+
+      function updatePlace() {
+        if (input) input.value = selectedPlace;
+        else trigger.querySelector('.mock-value').textContent = selectedPlace || '지도에서 장소 선택';
+        choices.forEach(choice => choice.setAttribute('aria-pressed', String(choice.textContent === selectedPlace)));
+      }
+
+      updatePlace();
+      trigger.addEventListener(search ? 'focus' : 'click', () => {
+        if (!returningFocus) setResults(search || results.hidden);
+      });
+      if (input) {
+        input.addEventListener('input', () => setResults(true));
+        input.addEventListener('click', () => setResults(true));
+      }
+      results.addEventListener('click', event => {
+        const choice = event.target.closest('button');
+        if (!choice) return;
+        selectedPlace = choice.textContent;
+        updatePlace();
+        setResults(false);
+        returningFocus = true;
+        trigger.focus();
+        returningFocus = false;
+        status.textContent = `${selectedPlace} 선택됨`;
+      });
+      placeField.addEventListener('focusout', event => {
+        if (!placeField.contains(event.relatedTarget)) {
+          updatePlace();
+          setResults(false);
+        }
+      });
+      placeField.addEventListener('keydown', event => {
+        if (event.key !== 'Escape' || results.hidden) return;
+        event.preventDefault();
+        updatePlace();
+        returningFocus = true;
+        trigger.focus();
+        returningFocus = false;
+        setResults(false);
+      });
+      form.addEventListener('submit', event => {
+        event.preventDefault();
+        setResults(false);
+        status.textContent = '시안에서 약속 추가를 확인했어요.';
+      });
+      form.addEventListener('reset', () => {
+        selectedPlace = initialPlace;
+        setResults(false);
+        status.textContent = '';
+        queueMicrotask(updatePlace);
+      });
+
+      if (globalThis.Tweak) {
+        const state = { corners: 22 };
+        const tweak = new Tweak({ container: panel, onChange: () => { panel.style.borderRadius = `${state.corners}px`; } });
+        tweak.addSlider(state, 'corners', { label: '모서리 둥글기', min: 8, max: 28, unit: 'px' });
+      }
+    }
+
+    [...root.children].forEach((stage, index) => mount(stage, ['search', 'list', 'map'][index], index));
+  })();
+</script>

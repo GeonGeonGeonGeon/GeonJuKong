@@ -22,10 +22,12 @@ test('individual diary cards keep every post, search results, detail actions and
   const { local } = await import('../src/storage.js');
   const { repository } = await import('../src/backend.js');
   const originalLocal = Object.getOwnPropertyDescriptors(local), originalInterval = globalThis.setInterval, originalFormData = globalThis.FormData, originalConfirm = globalThis.confirm, originalError = console.error;
-  Object.assign(local, { list: async () => [...rows.values()], put: async row => rows.set(row.id, row), remove: async id => rows.delete(id), putIfVersion: async (row, version) => {
+  Object.assign(local, { list: async () => [...rows.values()], put: async row => rows.set(row.id, row), remove: async id => rows.delete(id), putIfVersion: async (row, version, notice) => {
     const old = rows.get(row.id);
     if ((old.updated_at || old.created_at) !== version) return false;
-    rows.set(row.id, row); return true;
+    rows.set(row.id, row);
+    if (notice) rows.set(notice.id, notice);
+    return true;
   } });
   globalThis.setInterval = () => 0;
   globalThis.FormData = class { constructor(form) { this.values = Object.entries(form._data); } get(key) { return this.values.find(([name]) => name === key)?.[1]; } [Symbol.iterator]() { return this.values[Symbol.iterator](); } };
@@ -146,19 +148,51 @@ test('individual diary cards keep every post, search results, detail actions and
     await t.test('each entry opens its original detail, attachments and independent comments', async () => {
       await click({ action: 'open-post', id: partner.id });
       assert.equal(editor.open, true); assert.match(editor.innerHTML, /Evening walk/); assert.match(editor.innerHTML, /attachment-gallery/);
-      assert.doesNotMatch(editor.innerHTML, /data-action="edit"|data-action="delete"/);
+      assert.match(editor.innerHTML, /data-action="edit"/);
+      assert.doesNotMatch(editor.innerHTML, /data-action="delete"/);
       await click({ action: 'close' });
       await click({ action: 'open-comments', id: mine.id }); assert.match(editor.innerHTML, /A comment/); assert.doesNotMatch(editor.innerHTML, /Evening walk/);
       await click({ action: 'close' });
     });
-    await t.test('foreign ordinary posts reject editing and deletion in the UI and repository', async () => {
-      await click({ action: 'edit', id: partner.id }); assert.equal(editor.open, false); assert.match(toast.textContent, /작성자만/);
-      await assert.rejects(repository.save('demo', 'demo-me', 'post', { ...partner.data, title: 'Forbidden' }, partner.id), /작성자만/);
+    await t.test('both people can edit an ordinary post, with independent attribution and notices', async () => {
+      await click({ action: 'edit', id: partner.id });
+      assert.match(editor.innerHTML, /data-kind="post"/);
+      assert.equal(await submit(partner, { title: 'Our evening walk', date: partner.data.date, text: 'We walked together' }), '');
+      const textEdit = rows.get(partner.id);
+      assert.equal(textEdit.author_id, 'demo-partner');
+      assert.equal(textEdit.post_text_editor, 1);
+      const newPhoto = { ...partner.data.files[0], id: 'new-photo' };
+      const photoEdit = await repository.save('demo', 'demo-partner', 'post', { ...textEdit.data, files: [...textEdit.data.files, newPhoto] }, textEdit.id, textEdit.updated_at);
+      assert.equal(photoEdit.post_text_editor, 1);
+      assert.equal(photoEdit.post_media_editor, 2);
+      const edits = () => [...rows.values()].filter(row => row.kind === 'post_edit_notice' && row.parent_id === partner.id);
+      const [textNotice, photoNotice] = edits();
+      assert.equal(textNotice.author_id, 'demo-me');
+      assert.equal(photoNotice.author_id, 'demo-partner');
+      assert.equal(photoNotice.data.mediaAdded, true);
+      await repository.save('demo', 'demo-partner', 'post', photoEdit.data, photoEdit.id, photoEdit.updated_at);
+      assert.equal(edits().length, 2);
+      await click({ action: 'refresh' });
+      await click({ action: 'notice-list' });
+      assert.match(editor.innerHTML, /post-edit-slot-2[^>]+><strong>짝꿍님이 사진·동영상 첨부를 추가했습니다/);
+      assert.ok(!editor.innerHTML.includes(textNotice.id));
+      await click({ action: 'notice-open', id: photoNotice.id });
+      assert.match(editor.innerHTML, /post-edit-slot-1">글 수정 · 나 &lt;우리&gt;/);
+      assert.match(editor.innerHTML, /post-edit-slot-2">첨부 수정 · 짝꿍/);
+      assert.match(editor.innerHTML, /We walked together/);
+      await click({ action: 'notice-list' });
+      assert.ok(editor.innerHTML.includes(`class="notification-item post-edit-slot-2" data-action="notice-open" data-id="${photoNotice.id}"`));
+      await click({ action: 'close' });
+      await listeners.get('change')({ target: { id: 'demo-person', value: 'demo-partner' } });
+      await click({ action: 'notice-list' });
+      assert.match(editor.innerHTML, /post-edit-slot-1[^>]+><strong>나 &lt;우리&gt;님이 글을 수정했습니다/);
+      assert.ok(!editor.innerHTML.includes(photoNotice.id));
+      await click({ action: 'close' });
+      await listeners.get('change')({ target: { id: 'demo-person', value: 'demo-me' } });
       await click({ action: 'delete', id: partner.id }); assert.ok(rows.has(partner.id)); assert.match(toast.textContent, /작성자만/);
       await assert.rejects(repository.remove('demo', 'demo-me', partner), /작성자만/);
-      assert.equal(rows.get(partner.id).data.title, partner.data.title);
     });
-    await t.test('shared board exception allows edits while preserving author-only deletion and space', async () => {
+    await t.test('older board posts also support editing with author-only deletion and immutable space', async () => {
       await click({ action: 'open-post', id: board.id }); assert.match(editor.innerHTML, /data-action="edit"/); assert.doesNotMatch(editor.innerHTML, /data-action="delete"/);
       await click({ action: 'edit', id: board.id }); assert.match(editor.innerHTML, /data-kind="post"/);
       assert.equal(await submit(board, { title: 'Shared edit', date: board.data.date, text: 'Updated shared story' }), '');

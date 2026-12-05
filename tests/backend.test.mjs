@@ -141,9 +141,13 @@ test('bucket and profile REST writes validate input, protect versions and return
     await assert.rejects(repository.removeBucketItem('goal', 'stale'), /변경되었거나 삭제/);
     assert.equal(request.options.method, 'DELETE'); assert.equal(request.url.searchParams.get('updated_at'), 'eq.stale');
     await assert.rejects(repository.saveBucketItem('member', { title: 'A goal', completed_on: '2026-02-30' }), /올바른 달성/);
-    response = [{ user_id: 'member', data: { status: 'hello', bio: '', photo: '' } }];
+    response = [{ user_id: 'member', data: { status: 'hello', bio: '', photo: '' }, profile_revision: 'revision' }];
+    assert.equal((await repository.profiles())[0].profile_revision, 'revision');
+    assert.equal(request.url.pathname, '/rest/v1/member_profiles');
+    assert.equal(request.url.search, '');
     const saved = await repository.saveProfile('member', { status: ' hello ' });
     assert.equal(saved.user_id, 'member'); assert.equal(request.url.pathname, '/rest/v1/member_profiles');
+    assert.equal(saved.profile_revision, 'revision');
     assert.match(request.options.headers.Prefer, /resolution=merge-duplicates/);
     assert.deepEqual(request.body, { user_id: 'member', data: { name: '', status: 'hello', bio: '', photo: '' } });
     const photos = [{ recordId: 'post', fileId: 'photo', file: { id: 'photo', name: 'photo.jpg', source: 'drive', type: 'image/jpeg' }, selected: false }];
@@ -180,7 +184,7 @@ test('공유 저장소: PKCE 교환, 토큰 갱신, 페이지 조회와 비인�
     };
     const rows=await repository.list();assert.equal(rows.length,501);assert.equal(pages,2);assert.equal(refreshed,1);
     handler=()=>Response.json([]);
-    await assert.rejects(repository.save('live','user-1','post',{title:'다른 사람 글 변경',date:'2026-10-26'},'not-owned'),/작성자만/);
+    await assert.rejects(repository.save('live','user-1','comment',{text:'다른 사람 댓글 변경',postId:'post'},'not-owned'),/작성자만/);
     await assert.rejects(repository.remove('live','user-1',{id:'a',author_id:'user-2',kind:'post'}),/작성자만/);
     handler=()=>Response.json({message:'permission denied'},{status:403});await assert.rejects(repository.list(),/permission denied/);
     handler=(url,options)=>{assert.match(url,/records\?on_conflict=id/);assert.match(options.headers.Prefer,/resolution=ignore-duplicates/);assert.deepEqual(JSON.parse(options.body),{id:'notice-uuid',author_id:'user-1',kind:'event_notice',data:{text:'Plan',title:'Plan',date:'2026-12-01',eventId:'google-event'}});return Response.json([]);};
@@ -192,43 +196,48 @@ test('공유 저장소: PKCE 교환, 토큰 갱신, 페이지 조회와 비인�
   }finally{globalThis.fetch=originalFetch;}
 });
 
-test('shared board edits compare the version seen when editing and reject a stale save', async () => {
+test('ordinary shared post edits compare the version seen when editing and reject a stale save', async () => {
   const { repository } = await import('../src/backend.js');
   const { local } = await import('../src/storage.js');
   const previousFetch = globalThis.fetch, previousList = local.list, previousPut = local.putIfVersion;
   const version = '2026-10-30T10:30:00.123456+00:00';
-  let server = { id: 'board', kind: 'post', author_id: 'user-1', created_at: version, updated_at: version, data: { title: 'before', date: '2026-10-30', space: 'board' } }, denyWrite = false;
-  const update = title => ({ title, date: '2026-10-30', space: 'board' });
+  let server = { id: 'post', kind: 'post', author_id: 'user-1', created_at: version, updated_at: version, data: { title: 'before', date: '2026-10-30' } }, denyWrite = false;
+  const update = title => ({ title, date: '2026-10-30' });
   try {
     globalThis.fetch = async (url, options) => {
       const parsed = new URL(url);
-      assert.equal(parsed.searchParams.get('id'), 'eq.board');
+      assert.equal(parsed.searchParams.get('id'), 'eq.post');
       if (options.method === undefined) return Response.json([{ updated_at: server.updated_at }]);
       assert.equal(options.method, 'PATCH');
       if (denyWrite || parsed.searchParams.get('updated_at') !== `eq.${server.updated_at}`) return Response.json([]);
       server = { ...server, data: JSON.parse(options.body).data, updated_at: '2026-10-30T10:31:00.000001+00:00' };
       return Response.json([server]);
     };
-    await repository.save('live', 'user-1', 'post', update('first'), 'board', version);
-    await assert.rejects(repository.save('live', 'user-2', 'post', update('stale'), 'board', version), /수정되었거나 삭제/);
+    await repository.save('live', 'user-2', 'post', update('first'), 'post', version);
+    await assert.rejects(repository.save('live', 'user-1', 'post', update('stale'), 'post', version), /수정되었거나 삭제/);
     assert.equal(server.data.title, 'first');
-    await assert.rejects(repository.save('live', 'user-2', 'post', update('no version'), 'board'), /수정되었거나 삭제/);
+    await assert.rejects(repository.save('live', 'user-2', 'post', update('no version'), 'post'), /수정되었거나 삭제/);
     denyWrite = true;
-    await assert.rejects(repository.save('live', 'user-2', 'post', update('denied'), 'board', server.updated_at), /수정할 권한/);
+    await assert.rejects(repository.save('live', 'user-2', 'post', update('denied'), 'post', server.updated_at), /수정할 권한/);
 
     let stored = { ...server, updated_at: version, data: update('before') };
     local.list = async () => [{ ...stored }];
-    local.putIfVersion = async (row, expected) => {
+    const notices = [];
+    local.putIfVersion = async (row, expected, notice) => {
       if ((stored.updated_at || stored.created_at) !== expected) return false;
-      stored = row; return true;
+      stored = row;
+      if (notice) notices.push(notice);
+      return true;
     };
     const outcomes = await Promise.allSettled([
-      repository.save('demo', 'user-1', 'post', update('first'), 'board', version),
-      repository.save('demo', 'user-2', 'post', update('stale'), 'board', version)
+      repository.save('demo', 'demo-me', 'post', update('first'), 'post', version),
+      repository.save('demo', 'demo-partner', 'post', update('stale'), 'post', version)
     ]);
     assert.equal(outcomes.filter(result => result.status === 'fulfilled').length, 1);
     assert.equal(outcomes.filter(result => result.status === 'rejected').length, 1);
     assert.equal(stored.data.title, 'first');
+    assert.equal(notices.length, 1);
+    assert.equal(notices[0].author_id, 'demo-me');
   } finally {
     globalThis.fetch = previousFetch;
     local.list = previousList;

@@ -3,6 +3,7 @@ import { escapeHtml as e } from './core.js';
 const DEMO_KEY = 'geonjukong-demo-profiles';
 const MAX_PHOTO_LENGTH = 180000;
 const demoNames = { 'demo-me': '나', 'demo-partner': '짝꿍' };
+const updateFields = ['photo', 'status', 'bio'];
 
 export function validateProfile(data) {
   const profile = { name: String(data.name || '').trim(), bio: String(data.bio || '').trim(), status: String(data.status || '').trim(), photo: String(data.photo || '') };
@@ -38,9 +39,10 @@ export async function createProfilePhoto(file) {
   } finally { URL.revokeObjectURL(url); }
 }
 
-export function createProfiles({ state, repository, dialog, closeDialog, render, toast, currentEmail = () => '' }) {
+export function createProfiles({ state, repository, dialog, closeDialog, render, toast, onViewed, currentEmail = () => '' }) {
   let draftPhoto = '', selection = 0, loadSequence = 0, processing = false, saving = false;
   const rows = () => state.profiles || [];
+  const viewedKey = id => `geonjukong-profile-viewed:${state.mode}:${state.user}:${id}`;
   function demoProfiles() {
     try {
       const saved = JSON.parse(localStorage.getItem(DEMO_KEY) || '[]');
@@ -53,6 +55,10 @@ export function createProfiles({ state, repository, dialog, closeDialog, render,
     return rows().find(row => row.user_id !== state.user)?.user_id || 'other';
   }
   function profileOf(id) { return rows().find(row => row.user_id === resolveId(id)); }
+  function hasUpdate(id) {
+    const row = profileOf(id);
+    return Boolean(row?.profile_revision && row.user_id !== state.user && localStorage.getItem(viewedKey(row.user_id)) !== row.profile_revision);
+  }
   function nameOf(id) {
     id = resolveId(id);
     const row = profileOf(id);
@@ -67,12 +73,17 @@ export function createProfiles({ state, repository, dialog, closeDialog, render,
   function avatar(id, small = false) {
     id = resolveId(id);
     const row = profileOf(id), name = nameOf(id), photo = row?.data?.photo;
-    return `<span class="avatar profile-avatar ${id === state.user ? 'me' : 'partner'} ${small ? 'small' : ''}" role="button" tabindex="0" data-action="profile-open" data-id="${e(id)}" aria-label="${e(name)} 프로필 보기">${photo ? `<img src="${e(photo)}" alt="">` : e(name.slice(0, 1))}</span>`;
+    const updated = !small && hasUpdate(id);
+    return `<span class="avatar profile-avatar ${id === state.user ? 'me' : 'partner'} ${small ? 'small' : ''}" role="button" tabindex="0" data-action="profile-open" data-id="${e(id)}" aria-label="${e(name)} 프로필 보기"${updated ? ' aria-description="확인하지 않은 프로필 변경"' : ''}>${photo ? `<img src="${e(photo)}" alt="">` : e(name.slice(0, 1))}${updated ? '<span class="profile-update-dot" aria-hidden="true"></span>' : ''}</span>`;
   }
   function open(id) {
     id = resolveId(id);
-    const data = profileOf(id)?.data || {}, name = nameOf(id);
+    const row = profileOf(id), data = row?.data || {}, name = nameOf(id);
     dialog(`${e(name)}의 프로필`, `<section class="profile-detail"><div class="profile-photo">${data.photo ? `<img src="${e(data.photo)}" alt="${e(name)} 프로필 사진">` : `<span aria-hidden="true">${e(name.slice(0, 1))}</span>`}</div><h3>${e(name)}</h3><p class="profile-status">${e(data.status || '아직 상태메시지가 없어요.')}</p><div class="profile-bio"><h4>자기소개</h4><p>${e(data.bio || '아직 자기소개가 없어요.')}</p></div>${id === state.user ? '<button type="button" class="secondary" data-action="profile-edit">내 프로필 수정</button>' : ''}</section>`);
+    if (hasUpdate(id)) {
+      localStorage.setItem(viewedKey(id), row.profile_revision);
+      onViewed?.();
+    }
   }
   function edit() {
     const data = profileOf(state.user)?.data || {};
@@ -132,9 +143,11 @@ export function createProfiles({ state, repository, dialog, closeDialog, render,
         row = Array.isArray(saved) ? saved[0] : saved;
         if (!row) throw new Error('프로필을 저장하지 못했어요. 다시 시도해 주세요.');
       } else {
-        row = { user_id: user, data, updated_at: new Date().toISOString() };
-        const saved = demoProfiles().filter(item => item.user_id !== user);
-        localStorage.setItem(DEMO_KEY, JSON.stringify([...saved, row]));
+        const saved = demoProfiles();
+        const previous = saved.find(item => item.user_id === user);
+        const changed = updateFields.some(key => data[key] !== (previous?.data[key] || ''));
+        row = { user_id: user, data, updated_at: new Date().toISOString(), profile_revision: changed ? crypto.randomUUID() : previous?.profile_revision };
+        localStorage.setItem(DEMO_KEY, JSON.stringify([...saved.filter(item => item.user_id !== user), row]));
       }
       if (mode === state.mode && user === state.user) {
         loadSequence++;
@@ -146,5 +159,5 @@ export function createProfiles({ state, repository, dialog, closeDialog, render,
     finally { saving = false; if (form.isConnected) button.disabled = false; }
     return true;
   }
-  return { load, avatar, nameOf, open, action, change, submit };
+  return { load, avatar, nameOf, hasUpdate, open, action, change, submit };
 }

@@ -221,7 +221,7 @@ test('app autosaves, restores and discards only post forms across navigation, ac
         assert.ok([...rows.values()].some(value => value.data.files?.[0]?.id === originalId));
       } finally { globalThis.createImageBitmap = previousBitmap; saveError = false; }
     });
-    await t.test('edits save without submitting, retain versions and attachment order, and reject stale or foreign writes', async () => {
+    await t.test('edits save without submitting, retain versions and attachment order, and reject stale writes', async () => {
       await click({ action: 'edit', id: 'owned' }); input('title', 'Editing');
       assert.doesNotMatch(editor.innerHTML, /type="submit"/);
       assert.match(editor.innerHTML, /data-action="close">닫기/);
@@ -241,7 +241,7 @@ test('app autosaves, restores and discards only post forms across navigation, ac
       const conflict = await submit(); assert.match(conflict.error.textContent, /수정되었거나 삭제/);
       assert.equal(form.elements.title.value, 'Conflicting edit'); assert.equal(readPostDraft(scope('demo-me', 'demo', 'owned')).version, version);
       await click({ action: 'draft-discard' }); assert.equal(form.elements.title.value, 'Editing'); assert.equal(readPostDraft(scope('demo-me', 'demo', 'owned')), null);
-      await click({ action: 'close' }); await click({ action: 'edit', id: 'foreign' }); assert.equal(editor.open, false); assert.match(toast.textContent, /작성자만/);
+      await click({ action: 'close' }); await click({ action: 'edit', id: 'foreign' }); assert.equal(editor.open, true); assert.equal(form.dataset.id, 'foreign');
     });
     await t.test('typing during a delayed save persists the latest text and refreshes the conflict version', async () => {
       await click({ action: 'refresh' }); await click({ action: 'edit', id: 'owned' });

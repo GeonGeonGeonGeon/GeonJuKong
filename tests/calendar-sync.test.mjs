@@ -6,7 +6,7 @@ test('캘린더 동기화 실패는 공유 공간을 유지하며 재시도로 �
   const values = new Map([['geonjukong-auth', JSON.stringify({ user: { id: 'user-1', email: 'one@example.com' }, access_token: 'session', expires_at: Date.now() + 3600000 })]]);
   const listeners = new Map();
   const app = { innerHTML: '' }, toast = { textContent: '', classList: { add() {}, remove() {} } };
-  const editor = { open: false, addEventListener() {} };
+  const editor = { open: false, innerHTML: '', addEventListener() {}, showModal() { this.open = true; }, close() { this.open = false; } };
   globalThis.window = { APP_CONFIG: { supabaseUrl: 'https://example.test', supabaseAnonKey: 'public' }, addEventListener() {}, scrollTo() {} };
   Object.defineProperty(globalThis, 'navigator', { value: {}, configurable: true });
   globalThis.document = { querySelector: selector => ({ '#app': app, '#editor': editor, '#toast': toast })[selector] || null, querySelectorAll: () => [], addEventListener: (type, fn) => listeners.set(type, fn), activeElement: { matches: () => false } };
@@ -26,7 +26,8 @@ test('캘린더 동기화 실패는 공유 공간을 유지하며 재시도로 �
   Object.defineProperty(google, 'connected', { configurable: true, get: () => true });
   let attempts = 0;
   google.restore = async () => {};
-  google.events = async () => { if (++attempts === 1) throw new Error('일시적인 네트워크 오류'); return []; };
+  let requestedMonth;
+  google.events = async (year, month) => { requestedMonth = [year, month]; if (++attempts === 1) throw new Error('일시적인 네트워크 오류'); return []; };
   const future = new Date();
   google.upcomingEvents = async () => [{ id: 'future', kind: 'event', data: { title: 'separate upcoming event', date: dateKey(future), time: '' } }];
   try {
@@ -42,7 +43,21 @@ test('캘린더 동기화 실패는 공유 공간을 유지하며 재시도로 �
     assert.equal(attempts, 2);
     assert.doesNotMatch(app.innerHTML, /일시적인 네트워크 오류/);
     assert.match(toast.textContent, /동기화했어요/);
-    await listeners.get('click')({ target: { closest: () => ({ dataset: { action: 'month', offset: '1' } }) } });
+    const click = dataset => listeners.get('click')({ target: { closest: () => ({ dataset }) } });
+    await click({ action: 'calendar-open-picker' });
+    assert.equal(editor.open, true);
+    assert.equal(editor.innerHTML.match(/data-action="calendar-select-year"/g).length, 10);
+    await click({ action: 'calendar-year-page', year: '2030' });
+    assert.match(editor.innerHTML, /2030–2039년/);
+    await click({ action: 'calendar-select-year', year: '2031' });
+    assert.equal(editor.innerHTML.match(/data-action="calendar-select-month"/g).length, 12);
+    assert.equal(attempts, 2);
+    await click({ action: 'calendar-select-month', year: '2031', month: '11' });
+    assert.equal(editor.open, false);
+    assert.deepEqual(requestedMonth, [2031, 11]);
+    assert.match(app.innerHTML, /data-date="2031-12-01"[^>]+aria-pressed="true"/);
+    await click({ action: 'month', offset: '1' });
+    assert.deepEqual(requestedMonth, [2032, 0]);
     await listeners.get('click')({ target: { closest: () => ({ dataset: { view: 'home' } }) } });
     assert.match(app.innerHTML, /separate upcoming event/);
   } finally { globalThis.setInterval = originalInterval; }

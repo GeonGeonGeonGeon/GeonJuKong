@@ -24,7 +24,7 @@ test('댓글·답글과 일정 알림을 열고 일정 알림 저장 실패를 �
   const eventNotice = { id: 'notice', kind: 'event_notice', author_id: 'u2', created_at: '2026-01-04T00:00:00Z', data: { title: 'Partner event', text: 'Partner event', date: '2027-02-12', eventId: 'event2' } };
   const rows = [post, comment, reply, eventNotice]; let attempts = 0, failBulk = true, bulkCalls = 0, finishBulk;
   Object.assign(repository, {
-    members: async () => [{ email: 'one@example.com' }, { email: 'two@example.com' }], list: async () => [...rows], readAt: async () => [], notificationReads: async () => reads.map(record_id => ({ record_id })), coupleSettings: async () => ({}),
+    members: async () => [{ slot: 1, email: 'one@example.com', display_name: '나' }, { slot: 2, email: 'two@example.com', display_name: '짝꿍' }], list: async () => [...rows], readAt: async () => [], notificationReads: async () => reads.map(record_id => ({ record_id })), coupleSettings: async () => ({}),
     markNotificationRead: async (_user, id) => { reads.push(id); },
     markNotificationsRead: async (_user, ids) => { bulkCalls++; await new Promise(resolve => { finishBulk = resolve; }); if (failBulk) throw new Error('읽음 저장 실패'); reads.push(...ids); },
     saveCalendarNotice: async (user, notice) => { attempts++; if (attempts === 1) throw new Error('offline'); rows.push({ id: notice.id, kind: 'event_notice', author_id: user, data: { title: notice.title, date: notice.date, text: notice.title, eventId: notice.eventId }, created_at: new Date().toISOString() }); }
@@ -83,5 +83,18 @@ test('댓글·답글과 일정 알림을 열고 일정 알림 저장 실패를 �
     assert.doesNotMatch(editor.innerHTML, /모두 읽음/);
     assert.match(editor.innerHTML, /role="status">모든 알림을 읽었어요./);
     assert.doesNotMatch(editor.innerHTML, /notification-item unread|읽음 처리 중|role="alert"/);
+
+    const edit = { id: 'post-edit', kind: 'post_edit_notice', author_id: 'u2', parent_id: post.id, created_at: '2026-01-05T00:00:00Z', data: { textChanged: true, mediaChanged: true, mediaAdded: true, editorSlot: 2 } };
+    rows.push(edit, { ...edit, id: 'own-edit', author_id: 'u1' });
+    await click({ action: 'close' });
+    await click({ action: 'refresh' });
+    assert.match(app.innerHTML, /notification-dot/);
+    await click({ action: 'notice-list' });
+    assert.match(editor.innerHTML, /notification-item unread post-edit-slot-2[^>]*data-id="post-edit"><strong>짝꿍님이 글을 수정하고 사진·동영상 첨부를 추가했습니다\./);
+    assert.doesNotMatch(editor.innerHTML, /data-id="own-edit"/);
+    await click({ action: 'notice-open', id: edit.id });
+    assert.equal(reads.at(-1), edit.id);
+    assert.match(editor.innerHTML, /Our post/);
+    assert.doesNotMatch(app.innerHTML, /notification-dot/);
   } finally { globalThis.setInterval = oldInterval; globalThis.FormData = oldFormData; }
 });
